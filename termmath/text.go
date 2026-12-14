@@ -1,0 +1,227 @@
+package termmath
+
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/clipperhouse/displaywidth"
+)
+
+type Expression interface {
+	Parts() (kind, value string, children []Expression)
+}
+
+type Verdict uint8
+
+const (
+	Cannot Verdict = iota
+	Approximate
+	Exact
+)
+
+type Reading struct {
+	Text    string
+	Cells   int
+	Verdict Verdict
+}
+
+type reader struct {
+	remaining int
+	verdict   Verdict
+}
+
+func Linearize(source string, expression Expression) Reading {
+	r := reader{4096, Exact}
+	text := source
+	if expression != nil {
+		result := r.read(expression, 0)
+		if result.text == "" {
+			r.verdict = Cannot
+		} else {
+			text = result.text
+		}
+	}
+	return Reading{text, displaywidth.String(text), r.verdict}
+}
+
+type fragment struct {
+	text                         string
+	compound                     bool
+	sup, sub                     bool
+	startsOperator, endsOperator bool
+}
+
+func (f fragment) grouped() string {
+	if f.compound {
+		return "(" + f.text + ")"
+	}
+	return f.text
+}
+
+func (r *reader) read(e Expression, depth int) fragment {
+	if depth >= 32 || e == nil || r.remaining <= 0 {
+		return fragment{}
+	}
+	kind, value, children := e.Parts()
+	if len(kind) > 16 || len(value) >= r.remaining {
+		return fragment{}
+	}
+	r.remaining -= 1 + len(value)
+	if len(children) > r.remaining {
+		return fragment{}
+	}
+	return r.node(kind, value, children, depth)
+}
+
+func (r *reader) node(kind, value string, children []Expression, depth int) fragment {
+	if len(children) == 0 {
+		return leaf(kind, value)
+	}
+	if kind == "row" {
+		return r.row(children, depth+1)
+	}
+	if len(children) > 2 {
+		return fragment{}
+	}
+	first := r.read(children[0], depth+1)
+	if first.text == "" {
+		return fragment{}
+	}
+	if len(children) == 1 {
+		return unary(kind, first)
+	}
+	return r.binary(kind, first, r.read(children[1], depth+1))
+}
+
+func unsafeAtom(ch rune) bool {
+	return ch == '/' || unicode.In(ch, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp)
+}
+
+func leaf(kind, value string) fragment {
+	switch kind {
+	case "symbol":
+		name := strings.TrimPrefix(value, `\`)
+		text := symbols[name]
+		operator := text != "" && text == name
+		return fragment{text: text, startsOperator: operator, endsOperator: operator}
+	case "atom":
+		if utf8.ValidString(value) && strings.IndexFunc(value, unsafeAtom) < 0 {
+			return fragment{text: value, compound: strings.ContainsAny(value, "+-−*=<>±×÷ ")}
+		}
+	}
+	return fragment{}
+}
+
+func operatorBoundary(left, right fragment, previous, first rune) bool {
+	return left.endsOperator && (unicode.IsLetter(first) || unicode.IsNumber(first)) ||
+		right.startsOperator && (unicode.IsLetter(previous) || unicode.IsNumber(previous))
+}
+
+func (r *reader) row(children []Expression, depth int) fragment {
+	var out strings.Builder
+	var previous rune
+	result := fragment{compound: true}
+	for _, e := range children {
+		f := r.read(e, depth)
+		if f.text == "" || len(children) == 1 {
+			return f
+		}
+		text := f.text
+		if strings.Contains(text, "/") && f.compound {
+			text = f.grouped()
+			f.startsOperator, f.endsOperator = false, false
+		}
+		first, _ := utf8.DecodeRuneInString(text)
+		if out.Len() == 0 {
+			result.startsOperator = f.startsOperator
+		} else if operatorBoundary(result, f, previous, first) {
+			out.WriteByte(' ')
+		}
+		out.WriteString(text)
+		previous, _ = utf8.DecodeLastRuneInString(text)
+		result.endsOperator = f.endsOperator
+	}
+	result.text = out.String()
+	return result
+}
+
+func unary(kind string, f fragment) fragment {
+	switch kind {
+	case "root":
+		return fragment{text: "√(" + f.text + ")"}
+	case "group":
+		return fragment{text: "(" + f.text + ")"}
+	}
+	return fragment{}
+}
+
+func (r *reader) binary(kind string, a, b fragment) fragment {
+	if b.text == "" {
+		return fragment{}
+	}
+	switch kind {
+	case "fraction":
+		r.verdict = Approximate
+		return fragment{text: a.grouped() + "/" + b.grouped(), compound: true}
+	case "root":
+		r.verdict = Approximate
+		return fragment{text: "root(" + a.text + "," + b.text + ")"}
+	case "sup":
+		return r.script(a, b, "^", super)
+	case "sub":
+		return r.script(a, b, "_", sub)
+	}
+	return fragment{}
+}
+
+func (r *reader) script(a, b fragment, mark string, glyphs map[rune]rune) fragment {
+	result := fragment{sup: a.sup, sub: a.sub}
+	if mark == "^" {
+		if a.sup {
+			return fragment{}
+		}
+		result.sup = true
+	} else {
+		if a.sub {
+			return fragment{}
+		}
+		result.sub = true
+	}
+	if !a.compound {
+		result.startsOperator, result.endsOperator = a.startsOperator, a.endsOperator
+	}
+	var out strings.Builder
+	out.WriteString(a.grouped())
+	for _, ch := range b.text {
+		glyph, ok := glyphs[ch]
+		if !ok {
+			r.verdict = Approximate
+			result.text = a.grouped() + mark + "(" + b.text + ")"
+			return result
+		}
+		out.WriteRune(glyph)
+	}
+	result.text = out.String()
+	return result
+}
+
+func alphabet(from, to string) map[rune]rune {
+	result := make(map[rune]rune, len(from))
+	for _, letter := range from {
+		glyph, n := utf8.DecodeRuneInString(to)
+		result[letter] = glyph
+		to = to[n:]
+	}
+	return result
+}
+
+var (
+	super   = alphabet("0123456789+-−=()abcdefghijklmnoprstuvwxyz", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ")
+	sub     = alphabet("0123456789+-−=()aehijklmnoprstuvxβγρφχ", "₀₁₂₃₄₅₆₇₈₉₊₋₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓᵦᵧᵨᵩᵪ")
+	symbols = map[string]string{
+		"alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ϵ", "varepsilon": "ε", "zeta": "ζ", "eta": "η", "theta": "θ", "vartheta": "ϑ", "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ", "omicron": "ο", "pi": "π", "varpi": "ϖ", "rho": "ρ", "varrho": "ϱ", "sigma": "σ", "varsigma": "ς", "tau": "τ", "upsilon": "υ", "phi": "ϕ", "varphi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω",
+		"Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ", "Pi": "Π", "Sigma": "Σ", "Upsilon": "Υ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
+		"pm": "±", "mp": "∓", "times": "×", "div": "÷", "cdot": "⋅", "sum": "∑", "prod": "∏", "int": "∫", "oint": "∮", "partial": "∂", "nabla": "∇", "infty": "∞", "to": "→", "rightarrow": "→", "leftarrow": "←", "Rightarrow": "⇒", "leftrightarrow": "↔", "iff": "⇔", "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "ne": "≠", "neq": "≠", "approx": "≈", "equiv": "≡", "in": "∈", "notin": "∉", "subset": "⊂", "subseteq": "⊆", "cup": "∪", "cap": "∩", "forall": "∀", "exists": "∃", "emptyset": "∅", "land": "∧", "lor": "∨", "neg": "¬", "lim": "lim", "sin": "sin", "cos": "cos", "tan": "tan", "log": "log", "ln": "ln",
+	}
+)

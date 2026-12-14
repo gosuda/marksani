@@ -10,7 +10,7 @@ Pass `source[m.Body.Start:m.Body.End]` to `Parse`. On success, `Formula.Source` 
 
 ## Drawing
 
-Load trusted OpenType bytes with `ParseFont`. Pass a `TextFace` for text and missing glyphs. `NewTextFont` takes the primary face first, then fallback faces. No fonts are embedded. The reference faces are [STIX Two Math 2.13 b171](https://github.com/stipub/stixfonts/tree/v2.13b171), Hanken Grotesk and Pretendard, all under the SIL Open Font License 1.1. To run the real-face checks, set `MENDMARK_FONT_DIR` to a directory containing `STIXTwoMath-Regular.otf`, `HankenGrotesk-400.ttf` and `Pretendard-400.otf`. The other tests build a small OpenType face in memory.
+Load trusted OpenType bytes with `ParseFont`. Pass a `TextFace` for text and missing glyphs. `NewTextFont` takes the primary face first, then fallback faces. No fonts are embedded. The reference faces are [STIX Two Math 2.13 b171](https://github.com/stipub/stixfonts/tree/v2.13b171), Hanken Grotesk and Pretendard, all under the SIL Open Font License 1.1. To run the real-face checks, set `MARKSANI_FONT_DIR` to a directory containing `STIXTwoMath-Regular.otf`, `HankenGrotesk-400.ttf` and `Pretendard-400.otf`. The other tests build a small OpenType face in memory.
 
 `font.LayoutEm(formula, text, m.Display)` gives width, ascent, descent and positions in em. The origin is the left edge on the baseline. Positive y points down. `Glyphs` use the math face and its glyph IDs. `Texts` use the document face and its fallback chain. `Rules` are filled rectangles. Iterate `Boxes` for source ranges and their geometry. `Layout` with an explicit `Options.Size` also supports pixel-sized output with OpenType device corrections.
 

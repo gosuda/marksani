@@ -1,0 +1,136 @@
+package marksani
+
+import (
+	"bytes"
+	"errors"
+	"html"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/gosuda/marksani/internal/inline"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/extension"
+	"github.com/yuin/goldmark/v2/parser"
+	gmhtml "github.com/yuin/goldmark/v2/renderer/html"
+	"github.com/yuin/goldmark/v2/text"
+	"github.com/yuin/goldmark/v2/util"
+)
+
+const (
+	maxDepth          = 128
+	maxTableCells     = 16 << 10
+	maxReferenceBytes = 256 << 10
+)
+
+var (
+	errFragmentLimit = errors.New("marksani: fragment expansion limit")
+	fragmentParser   = parser.New(
+		parser.WithExtensions(inline.NewParser(), extension.NewTableParser(), extension.NewTaskListItemParser()),
+		parser.WithParagraphTransformers(util.Prioritized[parser.ParagraphTransformer](tableGuard{}, 150)),
+	)
+	fragmentRenderer = gmhtml.New(gmhtml.WithExtensions(
+		extension.NewTableHTMLRenderer(), extension.NewTaskListItemHTMLRenderer(), extension.NewStrikethroughHTMLRenderer(),
+	))
+)
+
+func renderFragment(src []byte) string {
+	if !utf8.Valid(src) {
+		src = bytes.ToValidUTF8(src, []byte("\ufffd"))
+	}
+	if len(src) <= window {
+		var buf strings.Builder
+		if doc := parseFragment(src); doc != nil && fragmentRenderer.Render(&buf, src, doc) == nil {
+			return buf.String()
+		}
+	}
+	return "<pre>" + html.EscapeString(string(src)) + "</pre>\n"
+}
+
+func parseFragment(src []byte) ast.Node {
+	defer func() {
+		if cause := recover(); cause != nil {
+			if err, ok := cause.(error); !ok || !errors.Is(err, errFragmentLimit) {
+				panic(cause)
+			}
+		}
+	}()
+	pc := &fragmentContext{Context: parser.NewContext()}
+	doc := fragmentParser.Parse(src, parser.WithContext(pc))
+	depth := 0
+	err := ast.Walk(doc, func(_ ast.Node, entering bool) (ast.WalkStatus, error) {
+		if entering {
+			depth++
+		} else {
+			depth--
+		}
+		if depth > maxDepth {
+			return ast.WalkStop, errFragmentLimit
+		}
+		return ast.WalkContinue, nil
+	})
+	if err != nil {
+		return nil
+	}
+	return doc
+}
+
+type fragmentContext struct {
+	parser.Context
+	tableCells     int
+	referenceBytes int
+}
+
+func (pc *fragmentContext) SetOpenedBlocks(blocks []parser.Block) {
+	if len(blocks) > maxDepth {
+		panic(errFragmentLimit)
+	}
+	pc.Context.SetOpenedBlocks(blocks)
+}
+
+func (pc *fragmentContext) LinkDefinition(label string) (parser.LinkDefinition, bool) {
+	def, ok := pc.Context.LinkDefinition(label)
+	if ok {
+		pc.referenceBytes += len(def.Destination()) + len(def.Title())
+		if pc.referenceBytes > maxReferenceBytes {
+			panic(errFragmentLimit)
+		}
+	}
+	return def, ok
+}
+
+func delimiterColumns(line []byte) int {
+	if width, _ := util.IndentWidth(line, 0); width > 3 || bytes.IndexByte(line, '-') < 0 || len(bytes.Trim(line, "-")) == 0 {
+		return 0
+	}
+	const whitespace = " \t\r\n"
+	line = bytes.Trim(line, whitespace)
+	line = bytes.TrimSuffix(bytes.TrimPrefix(line, []byte("|")), []byte("|"))
+	columns := 0
+	for cell := range bytes.SplitSeq(line, []byte("|")) {
+		cell = bytes.Trim(cell, whitespace)
+		cell = bytes.TrimSuffix(bytes.TrimPrefix(cell, []byte(":")), []byte(":"))
+		if len(cell) == 0 || len(bytes.Trim(cell, "-")) != 0 {
+			return 0
+		}
+		columns++
+	}
+	return columns
+}
+
+type tableGuard struct{}
+
+func (tableGuard) Transform(p *ast.Paragraph, reader text.Reader, context parser.Context) {
+	lines := p.Source()
+	cells := 0
+	for i := 1; i < len(lines); i++ {
+		if columns := delimiterColumns(lines[i].Bytes(reader.Source())); columns > 0 {
+			cells = columns * (len(lines) - i)
+			break
+		}
+	}
+	pc := context.(*fragmentContext)
+	pc.tableCells += cells
+	if pc.tableCells > maxTableCells {
+		panic(errFragmentLimit)
+	}
+}

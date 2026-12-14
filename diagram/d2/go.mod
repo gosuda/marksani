@@ -1,4 +1,4 @@
-module github.com/gosuda/mendmark/diagram/d2
+module github.com/gosuda/marksani/diagram/d2
 
 go 1.27.5
 
