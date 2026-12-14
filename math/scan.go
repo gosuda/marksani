@@ -184,17 +184,22 @@ func scanPriceOrFormula(source string, pos int) (Match, int, bool) {
 		return Match{}, start, false
 	}
 	body := source[start:stop]
+	if numericProseBoundary(body) {
+		return Match{}, stop, false
+	}
 	keep := body == "0" || strings.ContainsAny(body, `\^_=+-*/<>`)
 	if currencySafe(source, stop) {
 		return Match{Span: Span{pos, stop + 1}, Body: Span{start, stop}}, stop + 1, keep
 	}
 	if keep {
-		next := nextInlineDollar(source, stop+1)
-		if next < 0 || !currencySafe(source, next) {
-			return Match{}, stop + 1, false
-		}
+		return Match{}, stop + 1, false
 	}
 	return Match{}, stop, false
+}
+
+func numericProseBoundary(body string) bool {
+	before, _ := utf8.DecodeLastRuneInString(body)
+	return (before == ':' || before == '：' || unicode.Is(unicode.Ps, before)) && !strings.Contains(body, `\`)
 }
 
 func nextInlineDollar(source string, start int) int {

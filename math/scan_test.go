@@ -95,6 +95,8 @@ func TestScanPriceProsePreservesFormulaOpener(t *testing.T) {
 func TestScanUnicodePriceProsePreservesFormulaOffsets(t *testing.T) {
 	checkOnlyDollarMatch(t, "가격 $５ + 세금 (", "$２^３$", ")입니다")
 	checkOnlyDollarMatch(t, "가격 $５/개:", "$α$", " 끝")
+	checkOnlyDollarMatch(t, "가격 $５/개（", "$２^３$", "）")
+	checkOnlyDollarMatch(t, "가격 $５/개：", "$２^３$", "")
 }
 
 func TestScanNumericCloserDoesNotReopen(t *testing.T) {
@@ -102,6 +104,21 @@ func TestScanNumericCloserDoesNotReopen(t *testing.T) {
 	checkOnlyDollarMatch(t, "$２^3$９, ", "$α$", "")
 	checkOnlyDollarMatch(t, "$5 + 2$원, 수식 (", "$β$", ")")
 	checkOnlyDollarMatch(t, "$5 + 2$원, `text$` 및 ", "$x$", "")
+	checkOnlyDollarMatch(t, "$5+2$원, 수식 (", "$$ x $$", ")")
+	checkOnlyDollarMatch(t, "$5+2$원, 수식 (", `$\alpha$`, ")")
+	checkOnlyDollarMatch(t, "$5+2$원, 수식 (", "$2+(3)$", ")")
+	checkOnlyDollarMatch(t, "$5 - total (", "$$ x $$", ")")
+	checkOnlyDollarMatch(t, "$5 - total (", `$\alpha$`, ")")
+	checkOnlyDollarMatch(t, "$12.50/item:", "$$ x $$", "")
+	checkOnlyDollarMatch(t, "$12.50/item:", `$\alpha$`, "")
+	checkOnlyDollarMatch(t, "$5+2$원, 수식 （", `$\alpha$`, "）")
+}
+
+func TestScanNumericTeXCloserNotPriceSeparator(t *testing.T) {
+	checkOnlyDollarMatch(t, "", `$2+3\:$`, "")
+	checkOnlyDollarMatch(t, "", `$2x\in\left]0,1\right[$`, "")
+	checkOnlyDollarMatch(t, `$2+3\:$원, 수식 `, "$x$", "")
+	checkOnlyDollarMatch(t, `$2x\in\left]0,1\right[$원, 수식 `, "$x$", "")
 }
 
 func TestScanPriceBeforeCodeSpan(t *testing.T) {
@@ -132,7 +149,11 @@ func checkOnlyDollarMatch(t *testing.T, before, formula, after string) {
 	t.Helper()
 	source := before + formula + after
 	start, end := len(before), len(before)+len(formula)
-	want := Match{Span: Span{start, end}, Body: Span{start + 1, end - 1}}
+	width := 1
+	if strings.HasPrefix(formula, "$$") {
+		width = 2
+	}
+	want := Match{Span: Span{start, end}, Body: Span{start + width, end - width}, Display: width == 2}
 	if got := Scan(source); len(got) != 1 || got[0] != want {
 		t.Errorf("Scan(%q) = %+v, want %+v", source, got, want)
 	}
