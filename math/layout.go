@@ -206,7 +206,10 @@ func (l *Layout) emit(b *box, x, y float32) {
 func (l *Layout) inkBounds() (float32, float32) {
 	lo, hi := float32(0), l.Width
 	for _, g := range l.Glyphs {
-		lo, hi = min(lo, g.X), max(hi, g.X)
+		metrics := l.font.metrics(g.ID)
+		scale := g.Size / l.font.upem
+		lo = min(lo, g.X, g.X+metrics.inkLeft*scale)
+		hi = max(hi, g.X, g.X+metrics.inkRight*scale)
 	}
 	for _, r := range l.Rules {
 		lo, hi = min(lo, r.X), max(hi, r.X+r.Width)
