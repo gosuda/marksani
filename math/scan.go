@@ -152,7 +152,7 @@ func scanFormula(source string, pos int, d delimiter) (Match, int, bool) {
 	}
 	m.Span.End += len(d.close)
 	body := source[start:stop]
-	keep := strings.TrimSpace(body) != "" && !(d.open == "$" && shellName(body))
+	keep := strings.TrimSpace(body) != "" && (d.open != "$" || !shellName(body))
 	return m, m.Span.End, keep
 }
 
