@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
+	"github.com/go-text/typesetting/bidi"
 	"github.com/go-text/typesetting/di"
 	"github.com/go-text/typesetting/font"
 	"github.com/go-text/typesetting/font/opentype"
@@ -73,6 +75,8 @@ type TextFont struct {
 	shaper    shaping.HarfbuzzShaper
 	segmenter shaping.Segmenter
 	runes     []rune
+	paragraph bidi.Paragraph
+	levels    []bidi.Level
 }
 
 func NewTextFont(faces ...[]byte) (*TextFont, error) {
@@ -90,6 +94,8 @@ func NewTextFont(faces ...[]byte) (*TextFont, error) {
 	return &TextFont{faces: parsed}, nil
 }
 
+const shapingSize = 256
+
 func (t *TextFont) shape(text string, size float32, visit func(run shaping.Output, x float32)) {
 	if text == "" {
 		return
@@ -98,13 +104,46 @@ func (t *TextFont) shape(text string, size float32, visit func(run shaping.Outpu
 	for _, r := range text {
 		t.runes = append(t.runes, r)
 	}
-	input := shaping.Input{Text: t.runes, RunEnd: len(t.runes), Direction: di.DirectionLTR, Size: fixed.Int26_6(size * 64)}
+	input := shaping.Input{Text: t.runes, RunEnd: len(t.runes), Direction: di.DirectionLTR, Size: fixed.I(shapingSize)}
+	runs := t.segmenter.Split(input, t.faces)
+	if len(runs) > 1 {
+		t.visualOrder(runs)
+	}
 	var x float32
-	for _, run := range t.segmenter.Split(input, t.faces) {
+	for _, run := range runs {
 		output := t.shaper.Shape(run)
 		visit(output, x)
-		x += fixedFloat(output.Advance)
+		x += scaledPosition(output.Advance, size)
 	}
+}
+
+func (t *TextFont) visualOrder(runs []shaping.Input) {
+	spans := t.paragraph.Segment(t.runes, bidi.LeftToRight)
+	t.levels = t.levels[:0]
+	var highest bidi.Level
+	span := 0
+	for _, run := range runs {
+		for run.RunStart >= spans.Run(span).End {
+			span++
+		}
+		level := spans.Run(span).Level
+		highest = max(highest, level)
+		t.levels = append(t.levels, level)
+	}
+	for level := highest; level > 0; level-- {
+		reverseLevel(runs, t.levels, level)
+	}
+}
+
+func reverseLevel(runs []shaping.Input, levels []bidi.Level, level bidi.Level) {
+	start := 0
+	for i, depth := range levels {
+		if depth < level {
+			slices.Reverse(runs[start:i])
+			start = i + 1
+		}
+	}
+	slices.Reverse(runs[start:])
 }
 
 func (t *TextFont) MeasureText(text string, size float32) TextMetrics {
@@ -112,9 +151,9 @@ func (t *TextFont) MeasureText(text string, size float32) TextMetrics {
 	defer t.mu.Unlock()
 	var metrics TextMetrics
 	t.shape(text, size, func(run shaping.Output, _ float32) {
-		metrics.Width += fixedFloat(run.Advance)
-		metrics.Ascent = max(metrics.Ascent, fixedFloat(run.LineBounds.Ascent))
-		metrics.Descent = max(metrics.Descent, -fixedFloat(run.LineBounds.Descent))
+		metrics.Width += scaledPosition(run.Advance, size)
+		metrics.Ascent = max(metrics.Ascent, scaledPosition(run.LineBounds.Ascent, size))
+		metrics.Descent = max(metrics.Descent, -scaledPosition(run.LineBounds.Descent, size))
 	})
 	return metrics
 }
@@ -123,16 +162,16 @@ func (t *TextFont) AppendOutline(path []Segment, text string, size float32) []Se
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.shape(text, size, func(run shaping.Output, x float32) {
-		scale := fixedFloat(run.Size) / float32(run.Face.Upem())
+		scale := size / float32(run.Face.Upem())
 		for _, glyph := range run.Glyphs {
-			origin := Point{X: x + fixedFloat(glyph.XOffset), Y: -fixedFloat(glyph.YOffset)}
+			origin := Point{X: x + scaledPosition(glyph.XOffset, size), Y: -scaledPosition(glyph.YOffset, size)}
 			path = appendGlyphOutline(path, run.Face, glyph.GlyphID, origin, scale)
-			x += fixedFloat(glyph.Advance)
+			x += scaledPosition(glyph.Advance, size)
 		}
 	})
 	return path
 }
 
-func fixedFloat(v fixed.Int26_6) float32 {
-	return float32(v) / 64
+func scaledPosition(v fixed.Int26_6, size float32) float32 {
+	return float32(v) * (size / (64 * shapingSize))
 }
