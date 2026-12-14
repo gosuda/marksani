@@ -126,6 +126,9 @@ func TestExpressionNamesEveryConstruct(t *testing.T) {
 		{`\hat{x}+\vec{v}`, "x hat + v vector"},
 		{`\mathbb{R}\setminus\{0\}`, "double-struck R ∖ { 0 }"},
 		{`\sin x`, "sin x"},
+		{`\sin^2 x`, "sin superscript 2 x"},
+		{`\log_2 x`, "log subscript 2 x"},
+		{`\int_0^1`, "∫ from 0 to 1"},
 		{`\text{if } x`, "if  x"},
 		{`\begin{pmatrix}a&b\\c&d\end{pmatrix}`, "begin pmatrix row 1 a b row 2 c d end pmatrix"},
 	}

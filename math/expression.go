@@ -155,9 +155,15 @@ func accentWord(command string) string {
 	return command
 }
 
+func spokenLimits(op *Operator) bool {
+	_, large := largeOperatorLimits[op.Value]
+	return large || op.Limits == LimitsAbove || takesLimits(op)
+}
+
 func (s *speaker) scripts(parent int, n *Scripts) string {
 	at := s.open(parent, "scripts", n.Span)
-	_, limits := n.Base.(*Operator)
+	op, operator := n.Base.(*Operator)
+	limits := operator && spokenLimits(op)
 	below, above := "subscript", "superscript"
 	if limits {
 		below, above = "from", "to"
