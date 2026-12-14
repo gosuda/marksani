@@ -179,6 +179,25 @@ func scanFormula(source string, pos int, d delimiter) (Match, int, bool) {
 
 func scanPriceOrFormula(source string, pos int) (Match, int, bool) {
 	start := pos + 1
+	stop := nextInlineDollar(source, start)
+	if stop < 0 || spaceBefore(source, stop) {
+		return Match{}, start, false
+	}
+	body := source[start:stop]
+	keep := body == "0" || strings.ContainsAny(body, `\^_=+-*/<>`)
+	if currencySafe(source, stop) {
+		return Match{Span: Span{pos, stop + 1}, Body: Span{start, stop}}, stop + 1, keep
+	}
+	if keep {
+		next := nextInlineDollar(source, stop+1)
+		if next < 0 || !currencySafe(source, next) {
+			return Match{}, stop + 1, false
+		}
+	}
+	return Match{}, stop, false
+}
+
+func nextInlineDollar(source string, start int) int {
 	for i := start; i < len(source) && source[i] != '\n'; i++ {
 		switch source[i] {
 		case '\\':
@@ -186,27 +205,12 @@ func scanPriceOrFormula(source string, pos int) (Match, int, bool) {
 				i++
 			}
 		case '`':
-			return Match{}, start, false
+			return -1
 		case '$':
-			return numericPair(source, pos, i)
+			return i
 		}
 	}
-	return Match{}, start, false
-}
-
-func numericPair(source string, pos, stop int) (Match, int, bool) {
-	if spaceBefore(source, stop) {
-		return Match{}, pos + 1, false
-	}
-	body := source[pos+1 : stop]
-	keep := body == "0" || strings.ContainsAny(body, `\^_=+-*/<>`)
-	if !currencySafe(source, stop) {
-		if keep {
-			return Match{}, stop + 1, false
-		}
-		return Match{}, stop, false
-	}
-	return Match{Span: Span{pos, stop + 1}, Body: Span{pos + 1, stop}}, stop + 1, keep
+	return -1
 }
 
 func closing(source string, start int, close string) int {

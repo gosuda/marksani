@@ -86,9 +86,22 @@ func TestScanDollarLookalikes(t *testing.T) {
 	}
 }
 
+func TestScanPriceProsePreservesFormulaOpener(t *testing.T) {
+	checkOnlyDollarMatch(t, "$5 - total (", "$5+2$", ")")
+	checkOnlyDollarMatch(t, "$5 - total (", "$x$", ")")
+	checkOnlyDollarMatch(t, "$12.50/item:", `$x\$y$`, ".")
+}
+
+func TestScanUnicodePriceProsePreservesFormulaOffsets(t *testing.T) {
+	checkOnlyDollarMatch(t, "가격 $５ + 세금 (", "$２^３$", ")입니다")
+	checkOnlyDollarMatch(t, "가격 $５/개:", "$α$", " 끝")
+}
+
 func TestScanNumericCloserDoesNotReopen(t *testing.T) {
 	checkOnlyDollarMatch(t, "$5+2$원, 수식 ", "$x$", "")
 	checkOnlyDollarMatch(t, "$２^3$９, ", "$α$", "")
+	checkOnlyDollarMatch(t, "$5 + 2$원, 수식 (", "$β$", ")")
+	checkOnlyDollarMatch(t, "$5 + 2$원, `text$` 및 ", "$x$", "")
 }
 
 func TestScanPriceBeforeCodeSpan(t *testing.T) {
