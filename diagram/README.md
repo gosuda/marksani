@@ -10,6 +10,14 @@ with a space-separated numeric viewBox and only whitespace after the root.
 The D2 adapter renders a single board with Dagre. Fences with multiple
 boards or a different layout engine fall back to the original source.
 
+Install the adapters you need. They are separate modules and can have different versions. To test a specific revision, use the same Git commit instead of `latest` in each command.
+
+```sh
+go get github.com/gosuda/marksani/diagram@latest
+go get github.com/gosuda/marksani/diagram/d2@latest
+go get github.com/gosuda/marksani/diagram/mermaid@latest
+```
+
 ## Limits
 
 `Render` rejects source over 16 KiB before layout. For D2 the limit is
@@ -25,11 +33,8 @@ itself is cooperative: an engine that ignores cancellation may continue
 using CPU and memory indefinitely. Engines must tolerate overlapping calls.
 Use process isolation for hard CPU and memory limits.
 
-## Mermaid release prerequisite
+## Mermaid
 
-`diagram/mermaid` is a separate module excluded from the root build. It is not released or verified against a published engine.
+Set `Renderer.Mermaid` to `mermaid.Engine{}` from the separate `diagram/mermaid` module. Its Go module pins an Elegant Mermaid revision. Neither adapter is required to render Markdown.
 
-`github.com/gosuda/elegant-mermaid` v0.1.0 must tag the root module at `de93064fa5b6c586ea001ae9752bb9ede5bcb338` or a compatible commit with `go.mod`, root package `mermaid`, all internal packages and embedded assets, `RenderSVGSource(context.Context, []byte, SVGOptions) ([]byte, error)`, `SVGOptions.LayoutOptions`, `LayoutOptions.Profile`, `LayoutOptions.Limits`, `ProfileVector`, `Limits.MaxNodes`, `Limits.MaxEdges`, `Limits.MaxTextBytes` and SVG output retaining a numeric `viewBox`.
-
-After the owner publishes the tag, require v0.1.0 in `diagram/mermaid`,
-run `go mod tidy` and test that module separately.
+Run `go -C diagram/mermaid test -race ./...` and `go -C diagram/d2 test -race ./...` from the repository root to check the adapters.

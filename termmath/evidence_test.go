@@ -4,7 +4,7 @@ import (
 	"image"
 	"testing"
 
-	tm "github.com/gosuda/mendmark/termmath"
+	tm "github.com/gosuda/marksani/termmath"
 )
 
 func TestSixelEvidence(t *testing.T) {

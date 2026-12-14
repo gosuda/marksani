@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	tm "github.com/gosuda/mendmark/termmath"
+	tm "github.com/gosuda/marksani/termmath"
 )
 
 func TestCrop(t *testing.T) {

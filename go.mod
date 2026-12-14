@@ -1,4 +1,4 @@
-module github.com/gosuda/mendmark
+module github.com/gosuda/marksani
 
 go 1.27.5
 

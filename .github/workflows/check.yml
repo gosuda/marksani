@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  GOTOOLCHAIN: local
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -26,8 +29,20 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version: stable
+          check-latest: true
           cache: false
+      - name: Require the latest stable Go release in every module
+        shell: bash
+        run: |
+          version=$(go env GOVERSION)
+          for module in go.mod diagram/d2/go.mod diagram/mermaid/go.mod; do
+            pinned=$(awk '$1 == "go" {sub(/\r$/, "", $2); print "go" $2}' "$module")
+            if [[ "$pinned" != "$version" ]]; then
+              echo "::error file=$module::Update $pinned to $version"
+              exit 1
+            fi
+          done
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
         with:
           just-version: '1.59.0'
@@ -36,3 +51,9 @@ jobs:
           version: v2.16.0
           install-only: true
       - run: just check
+      - name: Test optional diagram engines
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          go -C diagram/d2 test -mod=readonly -race ./...
+          go -C diagram/mermaid test -mod=readonly -race ./...

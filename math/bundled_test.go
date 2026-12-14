@@ -9,9 +9,9 @@ import (
 
 func bundledFace(t *testing.T, name string) []byte {
 	t.Helper()
-	dir := os.Getenv("MENDMARK_FONT_DIR")
+	dir := os.Getenv("MARKSANI_FONT_DIR")
 	if dir == "" {
-		t.Skip("set MENDMARK_FONT_DIR to the STIX Two Math, Hanken Grotesk and Pretendard directory")
+		t.Skip("set MARKSANI_FONT_DIR to the STIX Two Math, Hanken Grotesk and Pretendard directory")
 	}
 	data, err := fs.ReadFile(os.DirFS(dir), name)
 	if err != nil {
