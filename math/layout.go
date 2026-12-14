@@ -203,7 +203,7 @@ func (l *Layout) emit(b *box, x, y float32) {
 	}
 }
 
-func (l *Layout) inkBounds() (float32, float32) {
+func (l *Layout) contain() {
 	lo, hi := float32(0), l.Width
 	for _, g := range l.Glyphs {
 		metrics := l.font.metrics(g.ID)
@@ -214,13 +214,25 @@ func (l *Layout) inkBounds() (float32, float32) {
 	for _, r := range l.Rules {
 		lo, hi = min(lo, r.X), max(hi, r.X+r.Width)
 	}
-	for _, t := range l.Texts {
-		lo, hi = min(lo, t.X), max(hi, t.X)
+	var path []Segment
+	for _, run := range l.Texts {
+		lo, hi = min(lo, run.X), max(hi, run.X)
+		path = l.text.AppendOutline(path[:0], run.Text, run.Size)
+		for _, segment := range path {
+			for _, p := range segment.Args() {
+				x, y := run.X+p.X, run.Y+p.Y
+				lo, hi = min(lo, x), max(hi, x)
+				l.Ascent, l.Descent = max(l.Ascent, -y), max(l.Descent, y)
+			}
+		}
 	}
 	for _, r := range l.regions {
 		lo, hi = min(lo, r.left), max(hi, r.left+r.width)
 	}
-	return lo, hi
+	l.Width = max(0, hi-lo)
+	if lo != 0 {
+		l.shiftInkOrigin(lo)
+	}
 }
 
 func (l *Layout) shiftInkOrigin(lo float32) {
@@ -236,20 +248,6 @@ func (l *Layout) shiftInkOrigin(lo float32) {
 	for i := range l.regions {
 		l.regions[i].left -= lo
 	}
-}
-
-func (l *Layout) contain() {
-	lo, hi := l.inkBounds()
-	width := max(l.Width-lo, hi-lo)
-	if width < 0 {
-		width = 0
-	}
-	if lo == 0 {
-		l.Width = width
-		return
-	}
-	l.shiftInkOrigin(lo)
-	l.Width = width
 }
 
 func (l *layouter) em(st style) float32 {

@@ -112,6 +112,35 @@ func TestSVGExportReproducesTheLayoutBoxes(t *testing.T) {
 	nearBox(t, "text run", svgBounds(t, doc.Paths[len(out.Rules)].D, identity), [4]float32{run.X, out.Ascent + run.Y - 0.7*run.Size, run.X + run.Size, out.Ascent + run.Y + 0.2*run.Size})
 }
 
+type overhangingText struct{ halfEmText }
+
+func (overhangingText) AppendOutline(path []Segment, _ string, size float32) []Segment {
+	return appendRectangle(path, -size/8, -3*size/4, 5*size/8, size/4)
+}
+
+func TestExportsContainTextInkWithoutChangingAdvances(t *testing.T) {
+	for runs := 1; runs <= 2; runs++ {
+		source := strings.Repeat(`\text{j}`, runs)
+		out, err := testFont(t).Layout(mustParse(t, source), Options{Size: 32, Text: overhangingText{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc := exportSVG(t, out)
+		if len(doc.Paths) != runs {
+			t.Fatalf("%s exported %d text paths, want %d", source, len(doc.Paths), runs)
+		}
+		width := 16*runs + 8
+		nearBox(t, source+" view box", [4]float32(svgNumbers(t, doc.ViewBox)), [4]float32{0, 0, float32(width), 32})
+		for i, path := range doc.Paths {
+			left := float32(i * 16)
+			nearBox(t, source+" text ink", svgBounds(t, path.D, identity), [4]float32{left, 0, left + 24, 32})
+		}
+		if got, want := inkedArea(exportPNG(t, out, 1)), image.Rect(0, 0, width, 32); got != want {
+			t.Errorf("%s inked %v, want %v", source, got, want)
+		}
+	}
+}
+
 type failingWriter struct{ err error }
 
 func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
