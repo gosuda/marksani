@@ -1,0 +1,18 @@
+The asterisk flanking rules follow sections 2.1 and 6.2 of the CommonMark
+CJK-friendly Amendments by tats-u:
+https://github.com/tats-u/markdown-cjk-friendly/blob/main/specification.md
+Underscores keep Goldmark's CommonMark rules. Only paired runs of exactly
+two tildes mark deletions. Unlike GitHub, this leaves ~one~ and ranges
+such as 100~200 and 300~400 alone. Use NewParser instead of the stock
+strikethrough parser, with Goldmark's strikethrough HTML renderer.
+
+width.go contains merged code point ranges from Unicode 17.0.0:
+EastAsianWidth W, F or H minus Emoji_Presentation. See LICENSE-Unicode.
+https://www.unicode.org/Public/17.0.0/ucd/EastAsianWidth.txt
+https://www.unicode.org/Public/17.0.0/ucd/emoji/emoji-data.txt
+https://www.unicode.org/Public/17.0.0/ucd/StandardizedVariants.txt
+
+github.com/yuin/goldmark/v2 v2.1.17
+Copyright (c) 2019 Yusuke Inuzuka. MIT. See LICENSE-Goldmark.
+https://github.com/yuin/goldmark/tree/v2.1.17
+Go module checksum: h1:UyfV65k2LHWe8ba737yfr9+p4v7LAOxQ2G61p9U6qjA=

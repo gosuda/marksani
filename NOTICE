@@ -1,2 +1,5 @@
 mendmark
 Copyright 2026 The mendmark Authors
+
+The inline parser uses Goldmark v2.1.17 under the MIT License.
+See internal/inline/NOTICE and internal/inline/LICENSE-Goldmark.
