@@ -112,25 +112,68 @@ func FuzzUnmarked(f *testing.F) {
 
 type countingParser struct {
 	delimiters
-	steps int
+	scanned, pushed, comparisons, matches int
 }
 
 func (p *countingParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
 	line, _ := block.PeekLine()
-	p.steps += len(line)
-	return p.delimiters.Parse(parent, block, pc)
+	for _, b := range line {
+		p.scanned++
+		if b != line[0] {
+			break
+		}
+	}
+	node := p.delimiters.Parse(parent, block, pc)
+	if d, ok := node.(*parser.Delimiter); ok {
+		p.pushed++
+		d.Processor = countingProcessor{d.Processor, p}
+	}
+	return node
+}
+
+type countingProcessor struct {
+	parser.DelimiterProcessor
+	counter *countingParser
+}
+
+func (p countingProcessor) CanOpenCloser(opener, closer *parser.Delimiter) bool {
+	p.counter.comparisons++
+	return p.DelimiterProcessor.CanOpenCloser(opener, closer)
+}
+
+func (p countingProcessor) OnMatch(n int) ast.Node {
+	p.counter.matches++
+	return p.DelimiterProcessor.OnMatch(n)
 }
 
 func TestRunWork(t *testing.T) {
-	for _, mark := range []string{"*", "~"} {
-		counter := new(countingParser)
-		p := parser.New(parser.WithInlineParsers(util.Prioritized[parser.InlineParser](counter, 499)))
-		source := "a" + strings.Repeat(mark, 10_000) + "b"
-		if got := render(t, p, source); got != "<p>"+source+"</p>\n" {
-			t.Errorf("lost literal %s run", mark)
-		}
-		if counter.steps < 10_000 || counter.steps > 2*len(source) {
-			t.Errorf("%s run: %d candidate bytes", mark, counter.steps)
-		}
+	const runs = 1024
+	for _, tc := range []struct {
+		name, source, want string
+		minChecks, matches int
+	}{
+		{"stars", "a" + strings.Repeat("*", 10_000) + "b", "", 0, 0},
+		{"tildes", "a" + strings.Repeat("~", 10_000) + "b", "", 0, 0},
+		{"unpaired", strings.Repeat("*a ", runs) + strings.Repeat("b~~ ", runs) + "z", "", runs, 0},
+		{"matched", strings.Repeat("~~*a*~~ ", runs) + "z", strings.Repeat("<del><em>a</em></del> ", runs) + "z", 2 * runs, 2 * runs},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			counter := new(countingParser)
+			p := parser.New(parser.WithInlineParsers(util.Prioritized[parser.InlineParser](counter, 499)))
+			want := tc.want
+			if want == "" {
+				want = tc.source
+			}
+			if render(t, p, tc.source) != "<p>"+want+"</p>\n" {
+				t.Fatal("unexpected delimiter rendering")
+			}
+			if counter.scanned < len(tc.source)/2 || counter.comparisons < tc.minChecks || counter.matches != tc.matches {
+				t.Fatalf("missing delimiter work: %+v", counter)
+			}
+			steps := counter.scanned + counter.pushed + counter.comparisons + counter.matches
+			if steps > 4*len(tc.source) {
+				t.Errorf("%d steps for %d bytes: %+v", steps, len(tc.source), counter)
+			}
+		})
 	}
 }
