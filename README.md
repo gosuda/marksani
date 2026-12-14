@@ -22,8 +22,8 @@ go list -f '{{.Name}}' .
 
 There is nothing to install in an application yet. To work on the source,
 use Go 1.27.5 or later, a C compiler for the race detector, `just`, and a
-Unix shell with `find` (Git Bash on Windows). Install `golangci-lint` v2
-for the optional lint step.
+Unix shell with `find` (Git Bash on Windows). Install `golangci-lint`
+v2.16.0 to match CI.
 
 ## Quick start
 
@@ -54,8 +54,8 @@ confidence. Only very uncertain cases should appear as literal text.
 ## Development
 
 `just check` checks formatting without rewriting files, runs `go vet`,
-runs `golangci-lint` if available, and runs `go test -race ./...`.
-It reports when it skips lint. The package has no tests yet.
+runs `golangci-lint`, and runs `go test -race ./...`.
+The package has no tests yet.
 
 ### Contributing
 
