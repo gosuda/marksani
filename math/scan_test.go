@@ -2,6 +2,7 @@ package math
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -22,13 +23,58 @@ func TestScanPreservesSource(t *testing.T) {
 	}
 }
 
+func TestScanDollarLookalikes(t *testing.T) {
+	for _, tc := range []struct{ source, formula string }{
+		{`$5`, ``},
+		{`5$`, ``},
+		{`US$10`, ``},
+		{`₩5,000`, ``},
+		{`가격은 $5 또는 $10입니다`, ``},
+		{`$5 and $6`, ``},
+		{`$5 and $10`, ``},
+		{`a $5 b $6 c`, ``},
+		{`$5$`, ``},
+		{`$1,250.00$`, ``},
+		{`$９`, ``},
+		{`$5 + $10`, ``},
+		{`$5+2 $`, ``},
+		{`$5+2$９`, ``},
+		{`$5+2$원`, ``},
+		{`$ x $`, ``},
+		{`$HOME$`, ``},
+		{`$(date)`, ``},
+		{`${VAR}`, ``},
+		{`$x$`, `$x$`},
+		{`$X$`, `$X$`},
+		{`$0$`, `$0$`},
+		{`$2+3$`, `$2+3$`},
+		{`$2^n$`, `$2^n$`},
+		{`$3\pi$`, `$3\pi$`},
+		{`$5 and $x$`, `$x$`},
+		{`$5 and $6 then $2+3$`, `$2+3$`},
+		{`가격 $5, 수식 $x$`, `$x$`},
+	} {
+		got := Scan(tc.source)
+		if tc.formula == "" {
+			if len(got) != 0 {
+				t.Errorf("Scan(%q) = %+v, want text", tc.source, got)
+			}
+			continue
+		}
+		start := strings.Index(tc.source, tc.formula)
+		end := start + len(tc.formula)
+		want := Match{Span: Span{start, end}, Body: Span{start + 1, end - 1}}
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("Scan(%q) = %+v, want %+v", tc.source, got, want)
+		}
+	}
+}
+
 func TestScanOpenAndCurrency(t *testing.T) {
 	for _, tc := range []struct {
 		source, body  string
 		display, open bool
 	}{
-		{`$5 and $6`, `5 and $6`, false, true},
-		{`$5$`, `5`, false, false},
 		{`$x$5`, `x$5`, false, true},
 		{`$x$９`, `x$９`, false, true},
 		{`$x $`, `x $`, false, true},

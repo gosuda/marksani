@@ -98,16 +98,11 @@ func scanInline(matches []Match, source string, pos, end int) []Match {
 			pos++
 			continue
 		}
-		start := pos + len(d.open)
-		stop := closing(source[:end], start, d.close)
-		m := Match{Span{pos, stop}, Span{start, stop}, d.display, stop == end}
-		if !m.Open {
-			m.Span.End += len(d.close)
-		}
-		if m.Open || strings.TrimSpace(source[start:stop]) != "" {
+		m, next, keep := scanFormula(source[:end], pos, d)
+		if keep {
 			matches = append(matches, m)
 		}
-		pos = m.Span.End
+		pos = next
 	}
 	return matches
 }
@@ -136,12 +131,53 @@ func opening(source string) (delimiter, bool) {
 			continue
 		}
 		first, _ := utf8.DecodeRuneInString(source[1:])
-		if d.open == "$" && (len(source) == 1 || unicode.IsSpace(first)) {
+		if d.open == "$" && (len(source) == 1 || unicode.IsSpace(first) || first == '(' || first == '{') {
 			break
 		}
 		return d, true
 	}
 	return delimiter{}, false
+}
+
+func scanFormula(source string, pos int, d delimiter) (Match, int, bool) {
+	start := pos + len(d.open)
+	first, _ := utf8.DecodeRuneInString(source[start:])
+	if d.open == "$" && unicode.IsDigit(first) {
+		return scanPriceOrFormula(source, pos)
+	}
+	stop := closing(source, start, d.close)
+	m := Match{Span{pos, stop}, Span{start, stop}, d.display, stop == len(source)}
+	if m.Open {
+		return m, stop, true
+	}
+	m.Span.End += len(d.close)
+	body := source[start:stop]
+	keep := strings.TrimSpace(body) != "" && !(d.open == "$" && shellName(body))
+	return m, m.Span.End, keep
+}
+
+func scanPriceOrFormula(source string, pos int) (Match, int, bool) {
+	start := pos + 1
+	for i := start; i < len(source) && source[i] != '\n'; i++ {
+		switch source[i] {
+		case '\\':
+			if i+1 < len(source) && (source[i+1] == '$' || source[i+1] == '\\') {
+				i++
+			}
+		case '$':
+			return numericPair(source, pos, i)
+		}
+	}
+	return Match{}, start, false
+}
+
+func numericPair(source string, pos, stop int) (Match, int, bool) {
+	if spaceBefore(source, stop) {
+		return Match{}, pos + 1, false
+	}
+	body := source[pos+1 : stop]
+	keep := currencySafe(source, stop) && (body == "0" || strings.ContainsAny(body, `\^_=+-*/<>`))
+	return Match{Span: Span{pos, stop + 1}, Body: Span{pos + 1, stop}}, stop + 1, keep
 }
 
 func closing(source string, start int, close string) int {
@@ -156,8 +192,16 @@ func closing(source string, start int, close string) int {
 	return len(source)
 }
 
-func currencySafe(source string, i int) bool {
+func shellName(body string) bool {
+	return len(body) > 1 && strings.Trim(body, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") == ""
+}
+
+func spaceBefore(source string, i int) bool {
 	before, _ := utf8.DecodeLastRuneInString(source[:i])
+	return unicode.IsSpace(before)
+}
+
+func currencySafe(source string, i int) bool {
 	after, _ := utf8.DecodeRuneInString(source[i+1:])
-	return !unicode.IsSpace(before) && !unicode.IsDigit(after)
+	return !spaceBefore(source, i) && !unicode.IsDigit(after) && !unicode.IsLetter(after)
 }
