@@ -91,10 +91,14 @@ func run(render Render, chunks [][]byte, check observe) (final Snapshot, err err
 }
 
 func compare(render Render, left, right [][]byte) error {
-	cuts := make(map[int]int)
+	type boundary struct {
+		sealed int
+		tail   []Block
+	}
+	cuts := make(map[int]boundary)
 	a, err := run(render, left, func(s Snapshot, n int, eof bool) error {
 		if !eof {
-			cuts[n] = len(s.Committed)
+			cuts[n] = boundary{len(s.Committed), slices.Clone(s.Tail)}
 		}
 		return nil
 	})
@@ -103,8 +107,15 @@ func compare(render Render, left, right [][]byte) error {
 	}
 	blocks := slices.Clone(a.Committed)
 	b, err := run(render, right, func(s Snapshot, n int, eof bool) error {
-		if k, ok := cuts[n]; !eof && ok && k != len(s.Committed) {
+		cut, ok := cuts[n]
+		if eof || !ok {
+			return nil
+		}
+		if cut.sealed != len(s.Committed) {
 			return fmt.Errorf("different sealed cuts at byte %d", n)
+		}
+		if !slices.Equal(cut.tail, s.Tail) {
+			return fmt.Errorf("different preview at byte %d", n)
 		}
 		return nil
 	})

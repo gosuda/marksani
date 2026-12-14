@@ -169,6 +169,23 @@ func reject(t *testing.T, p Property, r Render) {
 	}
 }
 
+func TestPreviewAtSharedBoundary(t *testing.T) {
+	render := func(chunks [][]byte, emit func(Snapshot)) {
+		lines(chunks, func(s Snapshot) {
+			if len(chunks[0]) == 1 && len(s.Tail) > 0 && s.Tail[0].End == 2 {
+				s.Tail[0].Value = "wrong"
+			}
+			emit(s)
+		})
+	}
+	for _, source := range []string{"ab", "abc"} {
+		c := Case{Source: []byte(source), A: []byte{0, 1, 1}, B: []byte{0, 0, 1}}
+		if err := Determinism(render, c); err == nil || !strings.Contains(err.Error(), "preview at byte 2") {
+			t.Fatalf("%q: expected preview mismatch, got %v", source, err)
+		}
+	}
+}
+
 func TestShrinkRevisitsSource(t *testing.T) {
 	mutant := func(chunks [][]byte, emit func(Snapshot)) {
 		if len(chunks) == 1 && bytes.Contains(chunks[0], []byte("z")) || len(chunks) > 1 && bytes.Equal(bytes.Join(chunks, nil), []byte("xz")) {
