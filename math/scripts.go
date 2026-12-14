@@ -21,9 +21,11 @@ func (l *layouter) nucleus(node Node, st style) (*box, bool) {
 	case nil:
 		return &box{}, false
 	case *Symbol:
-		b := l.runeBox(n.Value, st)
-		b.span = n.Span
-		return b, b.kind == boxGlyph && !l.t.extendedShape(b.glyph)
+		return l.runeNucleus(n.Value, n.Span, st)
+	case *Number:
+		if len(n.Digits) == 1 {
+			return l.runeNucleus(rune(n.Digits[0]), n.Span, st)
+		}
 	case *Operator:
 		b := l.operator(n, st)
 		b.span = n.Span
@@ -32,6 +34,12 @@ func (l *layouter) nucleus(node Node, st style) (*box, bool) {
 	b, _ := l.atom(node, st)
 	b.span = node.Range()
 	return b, false
+}
+
+func (l *layouter) runeNucleus(r rune, span Span, st style) (*box, bool) {
+	b := l.runeBox(r, st)
+	b.span = span
+	return b, b.kind == boxGlyph && !l.t.extendedShape(b.glyph)
 }
 
 func (l *layouter) scripts(n *Scripts, st style) *box {

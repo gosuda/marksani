@@ -171,6 +171,34 @@ func TestScriptsUseMathConstants(t *testing.T) {
 	near(t, "script advance", render(t, `x^2`, false).Width, 500+500*script+c(spaceAfterScript))
 }
 
+func TestNumericScriptBasesKeepTheirSpanAndMetrics(t *testing.T) {
+	cases := []struct {
+		source       string
+		span         Span
+		width, shift float32
+	}{
+		{`2^3`, Span{0, 1}, 500, c(superscriptShiftUp)},
+		{`2_3`, Span{0, 1}, 500, -c(subscriptShiftDown)},
+		{`12^3`, Span{0, 2}, 1000, ink("2")[3] - c(superscriptBaselineDropMax)},
+		{`12_3`, Span{0, 2}, 1000, -c(subscriptBaselineDropMin)},
+	}
+	for _, tc := range cases {
+		out := render(t, tc.source, false)
+		glyph := only(t, out, "3")
+		near(t, tc.source+" script x", glyph.X, tc.width)
+		near(t, tc.source+" script shift", -glyph.Y, tc.shift)
+		var base Box
+		out.Boxes(func(b Box) bool {
+			if b.Span != tc.span {
+				return true
+			}
+			base = b
+			return false
+		})
+		near(t, tc.source+" base span width", base.Width, tc.width)
+	}
+}
+
 func TestSubscriptAndSuperscriptKeepTheirGap(t *testing.T) {
 	out := render(t, `x_2^3`, false)
 	digit := ink("2")[3] * script
