@@ -23,8 +23,8 @@ func Scan(source string) []Match {
 	start := 0
 	for pos := 0; pos < len(source); {
 		line, next := nextLine(source, pos)
-		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t") {
-			matches = scanInline(matches, source, start, pos)
+		if strings.TrimSpace(line) == "" {
+			matches = scanParagraph(matches, source, start, pos)
 			pos, start = next, next
 			continue
 		}
@@ -33,14 +33,14 @@ func Scan(source string) []Match {
 			pos = next
 			continue
 		}
-		matches = scanInline(matches, source, start, pos)
+		matches = scanParagraph(matches, source, start, pos)
 		bodyEnd, end, open := fenceEnd(source, next, marker)
 		if info == "math" {
 			matches = append(matches, Match{Span{pos, end}, Span{next, bodyEnd}, true, open})
 		}
 		pos, start = end, end
 	}
-	return scanInline(matches, source, start, len(source))
+	return scanParagraph(matches, source, start, len(source))
 }
 
 func nextLine(source string, pos int) (string, int) {
@@ -84,10 +84,37 @@ func fenceEnd(source string, pos int, marker string) (int, int, bool) {
 	return pos, pos, true
 }
 
+func scanParagraph(matches []Match, source string, start, end int) []Match {
+	for pos := start; pos < end; {
+		line, next := nextLine(source[:end], pos)
+		if !strings.HasPrefix(line, "    ") && !strings.HasPrefix(line, "\t") {
+			pos = next
+			continue
+		}
+		before := len(matches)
+		matches = scanInline(matches, source, start, pos)
+		if len(matches) == before || !matches[len(matches)-1].Display || !matches[len(matches)-1].Open {
+			start, pos = next, next
+			continue
+		}
+		last := len(matches) - 1
+		opener := matches[last].Span.Start
+		d, _ := opening(source[opener:end])
+		match, resume, keep := scanFormula(source[:end], opener, d)
+		matches = matches[:last]
+		if keep {
+			matches = append(matches, match)
+		}
+		start, pos = resume, resume
+	}
+	return scanInline(matches, source, start, end)
+}
+
 func scanInline(matches []Match, source string, pos, end int) []Match {
+	var closers codeSpans
 	for pos < end {
 		if source[pos] == '`' {
-			pos = skipCode(source[:end], pos)
+			pos = closers.skip(source[:end], pos)
 			continue
 		}
 		d, ok := opening(source[pos:end])
@@ -107,22 +134,35 @@ func scanInline(matches []Match, source string, pos, end int) []Match {
 	return matches
 }
 
-func skipCode(source string, pos int) int {
-	n := runLength(source[pos:])
-	pos += n
+type codeSpans map[int]int
+
+func (spans *codeSpans) skip(source string, pos int) int {
+	if *spans == nil {
+		*spans = codeClosers(source, pos)
+	}
+	if end, ok := (*spans)[pos]; ok {
+		return end
+	}
+	return pos + runLength(source[pos:])
+}
+
+func codeClosers(source string, pos int) map[int]int {
+	next := make(map[int]int)
+	last := make(map[int]int)
 	for pos < len(source) {
-		i := strings.IndexByte(source[pos:], '`')
-		if i < 0 {
-			return len(source)
-		}
-		pos += i
-		width := runLength(source[pos:])
-		pos += width
-		if width == n {
+		offset := strings.IndexByte(source[pos:], '`')
+		if offset < 0 {
 			break
 		}
+		pos += offset
+		width := runLength(source[pos:])
+		if prev, ok := last[width]; ok {
+			next[prev] = pos + width
+		}
+		last[width] = pos
+		pos += width
 	}
-	return pos
+	return next
 }
 
 func opening(source string) (delimiter, bool) {
@@ -176,7 +216,13 @@ func numericPair(source string, pos, stop int) (Match, int, bool) {
 		return Match{}, pos + 1, false
 	}
 	body := source[pos+1 : stop]
-	keep := currencySafe(source, stop) && (body == "0" || strings.ContainsAny(body, `\^_=+-*/<>`))
+	keep := body == "0" || strings.ContainsAny(body, `\^_=+-*/<>`)
+	if !currencySafe(source, stop) {
+		if keep && !strings.Contains(source[stop+1:], "$") {
+			return Match{}, stop + 1, false
+		}
+		return Match{}, stop, false
+	}
 	return Match{Span: Span{pos, stop + 1}, Body: Span{pos + 1, stop}}, stop + 1, keep
 }
 

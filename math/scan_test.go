@@ -23,6 +23,18 @@ func TestScanPreservesSource(t *testing.T) {
 	}
 }
 
+func TestDisplayIndent(t *testing.T) {
+	for _, source := range []string{"$$\n    x\n$$", "\\[\r\n\tx\r\n\\]"} {
+		got := Scan(source)
+		if len(got) != 1 || got[0].Open || !got[0].Display || got[0].Span != (Span{0, len(source)}) {
+			t.Errorf("Scan(%q) = %+v", source, got)
+		}
+	}
+	if got := Scan("    $$x$$\n\t\\[x\\]"); len(got) != 0 {
+		t.Errorf("indented code matched: %+v", got)
+	}
+}
+
 func TestScanDollarLookalikes(t *testing.T) {
 	for _, tc := range []struct{ source, formula string }{
 		{`$5`, ``},
@@ -51,6 +63,10 @@ func TestScanDollarLookalikes(t *testing.T) {
 		{`$2^n$`, `$2^n$`},
 		{`$3\pi$`, `$3\pi$`},
 		{`$5 and $x$`, `$x$`},
+		{`Costs $5 ($x$).`, `$x$`},
+		{`$５:$2+3$`, `$2+3$`},
+		{"literal ` then $x$", "$x$"},
+		{"literal `` and `hidden $y$` then $x$", "$x$"},
 		{`$5 and $6 then $2+3$`, `$2+3$`},
 		{`가격 $5, 수식 $x$`, `$x$`},
 	} {
