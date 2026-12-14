@@ -7,6 +7,9 @@ Treat SVG as untrusted. Checking the root, closing tags and viewBox does
 not sanitize it. Engines must return one SVG element without a prologue,
 with a space-separated numeric viewBox and only whitespace after the root.
 
+The D2 adapter renders a single board with Dagre. Fences with multiple
+boards or a different layout engine fall back to the original source.
+
 ## Limits
 
 `Render` rejects source over 16 KiB before layout. For D2 the limit is

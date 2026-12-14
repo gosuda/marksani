@@ -39,3 +39,32 @@ func TestNoImports(t *testing.T) {
 		t.Fatalf("expected import denial, got %v", err)
 	}
 }
+
+func TestUnsupportedBoards(t *testing.T) {
+	for _, source := range []string{
+		`layers: { overview: { a -> b } }`,
+		`a; scenarios: { variant: { b } }`,
+		`a; steps: { next: { b } }`,
+	} {
+		svg, err := (Engine{}).SVG(t.Context(), []byte(source))
+		if svg != nil || err == nil || !strings.Contains(err.Error(), "multiple boards") {
+			t.Fatalf("expected multiple boards denial for %q, got %d bytes, err %v", source, len(svg), err)
+		}
+	}
+}
+
+func TestLayoutSelection(t *testing.T) {
+	for _, name := range []string{"dagre", "elk"} {
+		source := "vars.d2-config.layout-engine: " + name + "\na -> b"
+		svg, err := (Engine{}).SVG(t.Context(), []byte(source))
+		if name == "dagre" {
+			if err != nil || len(svg) == 0 {
+				t.Fatalf("expected dagre output, got %d bytes, err %v", len(svg), err)
+			}
+			continue
+		}
+		if svg != nil || err == nil || !strings.Contains(err.Error(), `unsupported D2 layout engine "elk"`) {
+			t.Fatalf("expected elk denial, got %d bytes, err %v", len(svg), err)
+		}
+	}
+}

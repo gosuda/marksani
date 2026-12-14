@@ -26,12 +26,18 @@ func (Engine) SVG(ctx context.Context, source []byte) ([]byte, error) {
 		InputPath: "figure.d2",
 		FS:        deniedFS{},
 		Logger:    slog.New(slog.DiscardHandler),
-		LayoutResolver: func(string) (d2graph.LayoutGraph, error) {
+		LayoutResolver: func(name string) (d2graph.LayoutGraph, error) {
+			if name != "dagre" {
+				return nil, fmt.Errorf("unsupported D2 layout engine %q", name)
+			}
 			return d2dagrelayout.DefaultLayout, nil
 		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("compile d2: %w", err)
+	}
+	if len(board.Layers)+len(board.Scenarios)+len(board.Steps)+len(board.TweenFrames) != 0 {
+		return nil, fmt.Errorf("cannot render multiple boards in one D2 figure")
 	}
 	if cause := ctx.Err(); cause != nil {
 		return nil, fmt.Errorf("layout d2: %w", cause)
