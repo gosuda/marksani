@@ -2,10 +2,13 @@ package d2
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"strings"
 	"testing"
+
+	"github.com/d2lang/d2/d2target"
 )
 
 func TestD2(t *testing.T) {
@@ -18,6 +21,15 @@ func TestD2(t *testing.T) {
 	second, err := engine.SVG(t.Context(), source)
 	if err != nil || !bytes.Equal(first, second) {
 		t.Fatalf("same diagram produced different SVG: %v", err)
+	}
+}
+
+func TestCanceledDrawing(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	svg, err := draw(ctx, new(d2target.Diagram))
+	if svg != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected canceled drawing and no SVG, got %d bytes, err %v", len(svg), err)
 	}
 }
 
