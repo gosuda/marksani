@@ -20,7 +20,7 @@ func TestClosedFence(t *testing.T) {
 	r := Renderer{Mermaid: engineFunc(func(ctx context.Context, src []byte) ([]byte, error) {
 		deadline, ok := ctx.Deadline()
 		if !ok || time.Until(deadline) > 2*time.Second || !bytes.Equal(src, fence.Source) {
-			t.Fatal("missing deadline or changed input")
+			t.Error("missing deadline or changed input")
 		}
 		return []byte(svg), nil
 	})}
@@ -36,7 +36,7 @@ func TestRefusalBeforeLayout(t *testing.T) {
 	expired, cancel := context.WithDeadline(t.Context(), time.Unix(1, 0))
 	defer cancel()
 	engine := engineFunc(func(context.Context, []byte) ([]byte, error) {
-		t.Fatal("refused source reached layout")
+		t.Error("refused source reached layout")
 		return nil, nil
 	})
 	r := Renderer{D2: engine, Mermaid: engine}

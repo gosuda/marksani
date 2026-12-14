@@ -64,6 +64,9 @@ func (r Renderer) Render(ctx context.Context, fence Fence) (Figure, error) {
 	var engine Engine
 	switch fence.Language {
 	case "d2":
+		if len(fence.Source) > MaxSVGBytes/2048 {
+			return Figure{}, &LiteralError{fence.Source, ErrSourceLimit}
+		}
 		engine = r.D2
 	case "mermaid":
 		engine = r.Mermaid
@@ -84,6 +87,28 @@ func render(ctx context.Context, engine Engine, source []byte) (Figure, error) {
 	if err := ctx.Err(); err != nil {
 		return Figure{}, fmt.Errorf("before diagram layout: %w", err)
 	}
+	type result struct {
+		figure Figure
+		err    error
+	}
+	done := make(chan result, 1)
+	input := bytes.Clone(source)
+	go func() {
+		figure, err := layout(ctx, engine, input)
+		done <- result{figure, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return Figure{}, fmt.Errorf("diagram deadline: %w", ctx.Err())
+	case out := <-done:
+		if err := ctx.Err(); err != nil {
+			return Figure{}, fmt.Errorf("after diagram layout: %w", err)
+		}
+		return out.figure, out.err
+	}
+}
+
+func layout(ctx context.Context, engine Engine, source []byte) (Figure, error) {
 	svg, err := engine.SVG(ctx, source)
 	if cause := ctx.Err(); cause != nil {
 		return Figure{}, fmt.Errorf("after diagram layout: %w", cause)
@@ -94,12 +119,19 @@ func render(ctx context.Context, engine Engine, source []byte) (Figure, error) {
 	if len(svg) > MaxSVGBytes {
 		return Figure{}, ErrOutputLimit
 	}
-	root, err := xml.NewDecoder(bytes.NewReader(svg)).Token()
+	decoder := xml.NewDecoder(bytes.NewReader(svg))
+	root, err := decoder.Token()
 	if err != nil {
 		return Figure{}, fmt.Errorf("read diagram root: %w", err)
 	}
 	start, ok := root.(xml.StartElement)
 	if !ok || start.Name.Local != "svg" {
+		return Figure{}, ErrViewBox
+	}
+	if err := decoder.Skip(); err != nil {
+		return Figure{}, fmt.Errorf("%w: %w", ErrViewBox, err)
+	}
+	if len(bytes.TrimSpace(svg[decoder.InputOffset():])) != 0 {
 		return Figure{}, ErrViewBox
 	}
 	return dimensions(start, svg)
