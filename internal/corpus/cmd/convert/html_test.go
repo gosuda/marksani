@@ -7,6 +7,21 @@ import (
 	"github.com/gosuda/mendmark/internal/corpus"
 )
 
+func TestCommentBoundaries(t *testing.T) {
+	type node = corpus.Node
+	paragraph := func(comment string) node {
+		return node{Kind: "paragraph", Children: []node{{Kind: "text", Text: new("foo ")}, {Kind: "html", Text: &comment}, {Kind: "text", Text: new(" foo -->")}}}
+	}
+	for _, pair := range [][2]string{{"<!-->", "<!--->"}, {"<!--->", "<!-- a > b -->"}} {
+		answer := "<p>foo " + pair[0] + " foo --&gt;</p>\n<p>foo " + pair[1] + " foo --&gt;</p>\n"
+		got, err := convert(protect(626, answer))
+		want := node{Kind: "document", Children: []node{paragraph(pair[0]), paragraph(pair[1])}}
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: got %+v, %v; want %+v", answer, got, err, want)
+		}
+	}
+}
+
 func TestReferenceHTML(t *testing.T) {
 	type node = corpus.Node
 	text := func(s string) node { return node{Kind: "text", Text: &s} }

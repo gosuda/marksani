@@ -13,7 +13,7 @@ import (
 var (
 	generated  = regexp.MustCompile(`(?s)<p>.*?</p>\n|<pre><code>.*?</code></pre>\n`)
 	containers = regexp.MustCompile(`</?blockquote>\n|</?ul>\n|</?li>\n|<li>foo</li>\n|<p>bar</p>\n`)
-	markup     = regexp.MustCompile(`(?s)<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|<(?:[^>"']|"[^"]*"|'[^']*')*>`)
+	markup     = regexp.MustCompile(`(?s)<!--(?:-?>|.*?-->)|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|<(?:[^>"']|"[^"]*"|'[^']*')*>`)
 	input      = regexp.MustCompile(`<input [^>]+>`)
 )
 
