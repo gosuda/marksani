@@ -33,7 +33,7 @@ Run the checks from the repository root:
 just check
 ```
 
-## Features
+## Planned requirements
 
 The planned renderer has six requirements. None is implemented yet.
 
@@ -46,10 +46,11 @@ The planned renderer has six requirements. None is implemented yet.
 
 ## Usage
 
-You can build the empty package with `go build ./...`. There is no render
-function to call. For example, if a stream ends halfway through a link,
-the intended behavior is to choose the most likely reading and grade its
-confidence. Only very uncertain cases should appear as literal text.
+There is no render function to call. To build the empty package, run:
+
+```sh
+go build ./...
+```
 
 ## Development
 
