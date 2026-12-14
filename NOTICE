@@ -1,2 +1,6 @@
 mendmark
 Copyright 2026 The mendmark Authors
+
+CommonMark and GitHub Flavored Markdown examples and adapted trees in
+testdata/corpus are separately licensed under CC BY-SA 4.0.
+See testdata/corpus/NOTICE and testdata/corpus/LICENSES/.
