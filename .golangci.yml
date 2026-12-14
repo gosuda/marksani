@@ -1,0 +1,46 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - cyclop
+    - dupl
+    - errcheck
+    - errorlint
+    - exhaustive
+    - forbidigo
+    - gocognit
+    - gocritic
+    - gosec
+    - govet
+    - ineffassign
+    - revive
+    - staticcheck
+    - unused
+    - wastedassign
+  settings:
+    cyclop:
+      max-complexity: 9
+    gocognit:
+      min-complexity: 14
+    govet:
+      enable-all: true
+      disable: [fieldalignment]
+    staticcheck:
+      checks: [all, "-ST1000", "-ST1020", "-ST1021", "-ST1022"]
+    revive:
+      rules:
+        - name: max-control-nesting
+          arguments: [3]
+        - name: argument-limit
+          arguments: [5]
+        - name: function-result-limit
+          arguments: [3]
+    forbidigo:
+      forbid:
+        - pattern: ^fmt\.Print
+        - pattern: ^print(ln)?$
+        - pattern: ^log\.Print
+
+formatters:
+  enable: [gofumpt, goimports]
