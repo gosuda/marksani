@@ -22,6 +22,24 @@ func TestCommentBoundaries(t *testing.T) {
 	}
 }
 
+func TestTableBlockBoundaries(t *testing.T) {
+	type node = corpus.Node
+	raw := func(s string) node { return node{Kind: "html_block", Text: &s} }
+	for _, tc := range []struct {
+		number int
+		html   string
+		want   []node
+	}{
+		{190, "<table>\n<tr>\n<td>\nHi\n</td>\n</tr>\n</table>\n", []node{raw("<table>\n"), raw("<tr>\n"), raw("<td>\nHi\n</td>\n"), raw("</tr>\n"), raw("</table>\n")}},
+		{191, "<table>\n  <tr>\n<pre><code>&lt;td&gt;\n  Hi\n&lt;/td&gt;\n</code></pre>\n  </tr>\n</table>\n", []node{raw("<table>\n"), raw("  <tr>\n"), {Kind: "code_block", Text: new("<td>\n  Hi\n</td>\n")}, raw("  </tr>\n"), raw("</table>\n")}},
+	} {
+		got, err := convert(protect(tc.number, tc.html))
+		if err != nil || !reflect.DeepEqual(got.Children, tc.want) {
+			t.Errorf("example %d: got %+v, %v; want %+v", tc.number, got.Children, err, tc.want)
+		}
+	}
+}
+
 func TestReferenceHTML(t *testing.T) {
 	type node = corpus.Node
 	text := func(s string) node { return node{Kind: "text", Text: &s} }

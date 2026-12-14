@@ -17,6 +17,8 @@ var (
 	input      = regexp.MustCompile(`<input [^>]+>`)
 )
 
+var tableBlocks = regexp.MustCompile(`(?ms)^ *</?(?:table|tr)>\n|^<td>\n.*?</td>\n`)
+
 func protect(number int, s string) string {
 	switch number {
 	case 308, 309:
@@ -34,7 +36,12 @@ func protect(number int, s string) string {
 }
 
 func protectRange(number int, s string) string {
-	if number >= 149 && number <= 191 {
+	if number == 190 || number == 191 {
+		return tableBlocks.ReplaceAllStringFunc(s, func(block string) string {
+			return "<block>" + html.EscapeString(block) + "</block>"
+		})
+	}
+	if number >= 149 && number <= 189 {
 		return blocks(s, generated)
 	}
 	if number >= 613 && number <= 632 {
