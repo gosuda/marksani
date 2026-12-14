@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	github.com/clipperhouse/displaywidth v0.11.0
 	github.com/go-text/typesetting v0.3.5
+	github.com/yuin/goldmark/v2 v2.1.17
 	golang.org/x/image v0.49.0
 )
 
