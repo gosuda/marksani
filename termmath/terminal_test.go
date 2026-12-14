@@ -39,7 +39,7 @@ func TestRoundTrip(t *testing.T) {
 	e := env
 	e.Tmux = true
 	e.Passthrough = true
-	for protocol, response := range map[tm.Protocol]tm.Responses{tm.Kitty: kitty} {
+	for protocol, response := range map[tm.Protocol]tm.Responses{tm.Kitty: kitty, tm.ITerm: inline} {
 		t.Run(string(protocol), func(t *testing.T) {
 			roundTrip(t, src, e, response, protocol)
 		})
@@ -85,16 +85,31 @@ func unwrap(t *testing.T, s string, protocol tm.Protocol) string {
 
 func decodePNG(t *testing.T, s string) image.Image {
 	var payload strings.Builder
-	if !strings.HasPrefix(s, "\x1b_Ga=T,f=100,t=d,i=7,p=7,c=17,r=5,C=1,q=2,") {
-		t.Fatal("kitty geometry")
-	}
-	for frame := range strings.SplitSeq(strings.TrimSuffix(s, "\x1b\\"), "\x1b\\") {
-		_, part, _ := strings.Cut(frame, ";")
-		payload.WriteString(part)
+	if strings.HasPrefix(s, "\x1b_G") {
+		if !strings.HasPrefix(s, "\x1b_Ga=T,f=100,t=d,i=7,p=7,c=17,r=5,C=1,q=2,") {
+			t.Fatal("kitty geometry")
+		}
+		for frame := range strings.SplitSeq(strings.TrimSuffix(s, "\x1b\\"), "\x1b\\") {
+			_, part, _ := strings.Cut(frame, ";")
+			payload.WriteString(part)
+		}
+	} else {
+		decodeParts(t, s, &payload)
 	}
 	img, err := png.Decode(base64.NewDecoder(base64.StdEncoding, strings.NewReader(payload.String())))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return img
+}
+
+func decodeParts(t *testing.T, s string, payload *strings.Builder) {
+	if !strings.HasPrefix(s, "\x1b]1337;MultipartFile=inline=1;width=17;height=5;") || !strings.HasSuffix(s, "\x1b]1337;FileEnd\a") {
+		t.Fatal("OSC framing")
+	}
+	for frame := range strings.SplitSeq(s, "\a") {
+		if part, ok := strings.CutPrefix(frame, "\x1b]1337;FilePart="); ok {
+			payload.WriteString(part)
+		}
+	}
 }

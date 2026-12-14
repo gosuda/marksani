@@ -12,6 +12,10 @@ import (
 
 func checkFrame(t *testing.T, protocol tm.Protocol, part string, index, count int) {
 	t.Helper()
+	if protocol == tm.ITerm {
+		checkOSC(t, part, index, count)
+		return
+	}
 	header, data, ok := strings.Cut(strings.TrimSuffix(part, "\x1b\\"), ";")
 	more := "m=1"
 	if index == count-1 {
@@ -64,4 +68,5 @@ func noise(side int) *image.RGBA {
 func TestGraphicsLimit(t *testing.T) {
 	src := noise(1040)
 	rejectSize(t, tm.Detect(env, kitty), src)
+	rejectSize(t, tm.Detect(env, inline), src)
 }

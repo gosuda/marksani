@@ -55,7 +55,7 @@ func (c Capability) Encode(src *image.RGBA, available image.Point, id uint32) (P
 }
 
 func (c Capability) encode(src *image.RGBA, cells image.Point, id uint32) (string, error) {
-	if c.Protocol != Kitty || id == 0 {
+	if c.Protocol != ITerm && (c.Protocol != Kitty || id == 0) {
 		return "", ErrUnsupported
 	}
 	payload, err := encodePNG(src)
@@ -63,7 +63,11 @@ func (c Capability) encode(src *image.RGBA, cells image.Point, id uint32) (strin
 		return "", err
 	}
 	var out strings.Builder
-	c.kitty(&out, payload, cells, id)
+	if c.Protocol == Kitty {
+		c.kitty(&out, payload, cells, id)
+	} else {
+		c.iterm(&out, payload, cells)
+	}
 	if out.Len() == 0 || out.Len() > maxBytes {
 		return "", ErrSize
 	}
