@@ -46,8 +46,10 @@ func Linearize(source string, expression Expression) Reading {
 }
 
 type fragment struct {
-	text     string
-	compound bool
+	text                         string
+	compound                     bool
+	sup, sub                     bool
+	startsOperator, endsOperator bool
 }
 
 func (f fragment) grouped() string {
@@ -72,17 +74,6 @@ func (r *reader) read(e Expression, depth int) fragment {
 	return r.node(kind, value, children, depth)
 }
 
-func repeatedScript(kind string, base Expression) bool {
-	if kind != "sup" && kind != "sub" {
-		return false
-	}
-	if base == nil {
-		return false
-	}
-	baseKind, _, _ := base.Parts()
-	return baseKind == kind
-}
-
 func (r *reader) node(kind, value string, children []Expression, depth int) fragment {
 	if len(children) == 0 {
 		return leaf(kind, value)
@@ -91,9 +82,6 @@ func (r *reader) node(kind, value string, children []Expression, depth int) frag
 		return r.row(children, depth+1)
 	}
 	if len(children) > 2 {
-		return fragment{}
-	}
-	if repeatedScript(kind, children[0]) {
 		return fragment{}
 	}
 	first := r.read(children[0], depth+1)
@@ -113,32 +101,49 @@ func unsafeAtom(ch rune) bool {
 func leaf(kind, value string) fragment {
 	switch kind {
 	case "symbol":
-		return fragment{text: symbols[strings.TrimPrefix(value, `\`)]}
+		name := strings.TrimPrefix(value, `\`)
+		text := symbols[name]
+		operator := text != "" && text == name
+		return fragment{text: text, startsOperator: operator, endsOperator: operator}
 	case "atom":
 		if utf8.ValidString(value) && strings.IndexFunc(value, unsafeAtom) < 0 {
-			return fragment{value, strings.ContainsAny(value, "+-−*=<>±×÷ ")}
+			return fragment{text: value, compound: strings.ContainsAny(value, "+-−*=<>±×÷ ")}
 		}
 	}
 	return fragment{}
 }
 
+func operatorBoundary(left, right fragment, previous, first rune) bool {
+	return left.endsOperator && (unicode.IsLetter(first) || unicode.IsNumber(first)) ||
+		right.startsOperator && (unicode.IsLetter(previous) || unicode.IsNumber(previous))
+}
+
 func (r *reader) row(children []Expression, depth int) fragment {
 	var out strings.Builder
+	var previous rune
+	result := fragment{compound: true}
 	for _, e := range children {
 		f := r.read(e, depth)
-		if f.text == "" {
-			return fragment{}
-		}
-		if len(children) == 1 {
+		if f.text == "" || len(children) == 1 {
 			return f
 		}
-		if strings.Contains(f.text, "/") {
-			out.WriteString(f.grouped())
-		} else {
-			out.WriteString(f.text)
+		text := f.text
+		if strings.Contains(text, "/") && f.compound {
+			text = f.grouped()
+			f.startsOperator, f.endsOperator = false, false
 		}
+		first, _ := utf8.DecodeRuneInString(text)
+		if out.Len() == 0 {
+			result.startsOperator = f.startsOperator
+		} else if operatorBoundary(result, f, previous, first) {
+			out.WriteByte(' ')
+		}
+		out.WriteString(text)
+		previous, _ = utf8.DecodeLastRuneInString(text)
+		result.endsOperator = f.endsOperator
 	}
-	return fragment{out.String(), true}
+	result.text = out.String()
+	return result
 }
 
 func unary(kind string, f fragment) fragment {
@@ -158,7 +163,7 @@ func (r *reader) binary(kind string, a, b fragment) fragment {
 	switch kind {
 	case "fraction":
 		r.verdict = Approximate
-		return fragment{a.grouped() + "/" + b.grouped(), true}
+		return fragment{text: a.grouped() + "/" + b.grouped(), compound: true}
 	case "root":
 		r.verdict = Approximate
 		return fragment{text: "root(" + a.text + "," + b.text + ")"}
@@ -171,17 +176,34 @@ func (r *reader) binary(kind string, a, b fragment) fragment {
 }
 
 func (r *reader) script(a, b fragment, mark string, glyphs map[rune]rune) fragment {
+	result := fragment{sup: a.sup, sub: a.sub}
+	if mark == "^" {
+		if a.sup {
+			return fragment{}
+		}
+		result.sup = true
+	} else {
+		if a.sub {
+			return fragment{}
+		}
+		result.sub = true
+	}
+	if !a.compound {
+		result.startsOperator, result.endsOperator = a.startsOperator, a.endsOperator
+	}
 	var out strings.Builder
 	out.WriteString(a.grouped())
 	for _, ch := range b.text {
 		glyph, ok := glyphs[ch]
 		if !ok {
 			r.verdict = Approximate
-			return fragment{text: a.grouped() + mark + "(" + b.text + ")"}
+			result.text = a.grouped() + mark + "(" + b.text + ")"
+			return result
 		}
 		out.WriteRune(glyph)
 	}
-	return fragment{text: out.String()}
+	result.text = out.String()
+	return result
 }
 
 func alphabet(from, to string) map[rune]rune {

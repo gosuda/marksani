@@ -24,6 +24,9 @@ func TestProjection(t *testing.T) {
 		want    string
 		verdict tm.Verdict
 	}{
+		{node("sup", node("row", node("sup", x, atom("2"))), atom("3")), "raw", tm.Cannot},
+		{node("sub", node("sup", node("sub", x, atom("1")), atom("2")), atom("3")), "raw", tm.Cannot},
+		{node("sup", node("group", node("sup", x, atom("2"))), atom("3")), "(x²)³", tm.Exact},
 		{node("sub", node("sup", x, atom("2")), atom("i")), "x²ᵢ", tm.Exact},
 		{node("sup", atom("e"), node("row", atom("i"), expr{"symbol", "pi", nil})), "e^(iπ)", tm.Approximate},
 		{node("row", x, atom("/"), atom("b"), atom("c")), "raw", tm.Cannot},
@@ -37,6 +40,22 @@ func TestProjection(t *testing.T) {
 	} {
 		if got := tm.Linearize("raw", tc.tree); got.Text != tc.want || got.Verdict != tc.verdict {
 			t.Errorf("%v want %s %v", got, tc.want, tc.verdict)
+		}
+	}
+}
+
+func TestOperatorSpacing(t *testing.T) {
+	for _, tc := range []struct {
+		tree tm.Expression
+		want string
+	}{
+		{node("row", expr{"symbol", "sin", nil}, atom("x")), "sin x"},
+		{node("row", atom("2"), node("sup", node("row", expr{"symbol", "sin", nil}), atom("2")), atom("x")), "2 sin² x"},
+		{node("row", atom("s"), atom("i"), atom("n"), atom("x")), "sinx"},
+		{node("row", expr{"symbol", "sin", nil}, node("group", atom("x"))), "sin(x)"},
+	} {
+		if got := tm.Linearize("raw", tc.tree); got.Text != tc.want || got.Verdict != tm.Exact {
+			t.Errorf("%v want %s %v", got, tc.want, tm.Exact)
 		}
 	}
 }
