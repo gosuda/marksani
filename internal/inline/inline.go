@@ -41,7 +41,7 @@ func (delimiters) Parse(_ ast.Node, block text.Reader, pc parser.Context) ast.No
 	}
 	value := text.NewSingleLineValueFromSegment(segment.WithStop(segment.Start+n), block.Decoder())
 	block.Advance(n)
-	if mark == '~' && (n != 2 || before == '~') {
+	if mark == '~' && n != 2 {
 		return ast.NewText(value)
 	}
 	left := preceding(block.Source()[:segment.Start], before)
