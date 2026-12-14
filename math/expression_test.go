@@ -103,6 +103,18 @@ func TestExpressionBoundsOfDelimitersAndEmptyCells(t *testing.T) {
 	}
 }
 
+func TestScriptBounds(t *testing.T) {
+	for _, source := range []string{"x^2+y", "x_2+y"} {
+		out, nodes := expressionOf(t, source)
+		g := only(t, out, "2")
+		want := pixelArea(g.X, out.Ascent+g.Y-650*script, g.X+500*script, out.Ascent+g.Y)
+		child := nodes[childrenOf(nodes, childrenOf(nodes, 0)[0])[1]]
+		if child.Bounds != want {
+			t.Errorf("%s: %v, want %v", source, child.Bounds, want)
+		}
+	}
+}
+
 func TestExpressionNamesEveryConstruct(t *testing.T) {
 	cases := []struct{ source, label string }{
 		{`\sum_{i=1}^{n} x_i`, "∑ from i = 1 to n x subscript i"},

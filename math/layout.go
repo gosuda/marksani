@@ -173,7 +173,7 @@ func (f *Font) Layout(formula *Formula, opts Options) (*Layout, error) {
 	out := &Layout{Width: root.width, Ascent: root.height, Descent: root.depth, font: f, text: opts.Text, formula: formula}
 	out.emit(root, 0, 0)
 	out.contain()
-	slices.SortStableFunc(out.regions, func(a, b region) int { return cmp.Compare(a.span.Start, b.span.End) })
+	slices.SortStableFunc(out.regions, func(a, b region) int { return cmp.Compare(a.span.Start, b.span.Start) })
 	return out, nil
 }
 
