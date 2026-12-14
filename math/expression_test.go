@@ -103,6 +103,23 @@ func TestExpressionBoundsOfDelimitersAndEmptyCells(t *testing.T) {
 	}
 }
 
+func TestExpressionSizedDelimitersStayBesideTheirSymbols(t *testing.T) {
+	_, nodes := expressionOf(t, `\bigl(x\bigr)\bigl(y\bigr)`)
+	parts := childrenOf(nodes, 0)
+	if len(parts) != 6 {
+		t.Fatalf("expected two pairs of delimiters around x and y, got %+v", nodes)
+	}
+	for i, label := range []string{"(", "x", ")", "(", "y", ")"} {
+		part := nodes[parts[i]]
+		if part.Label != label || part.Bounds.Empty() {
+			t.Fatalf("part %d = %+v, want %q with nonempty bounds", i, part, label)
+		}
+		if i > 0 && nodes[parts[i-1]].Bounds.Max.X > part.Bounds.Min.X {
+			t.Errorf("part %d %q at %v must be to the right of %v", i, label, part.Bounds, nodes[parts[i-1]].Bounds)
+		}
+	}
+}
+
 func TestScriptBounds(t *testing.T) {
 	for _, source := range []string{"x^2+y", "x_2+y"} {
 		out, nodes := expressionOf(t, source)

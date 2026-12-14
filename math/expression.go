@@ -106,7 +106,9 @@ func (s *speaker) node(parent int, n Node) string {
 	case *Operator:
 		return s.leaf(parent, "operator", operatorName(n), n.Span)
 	case *SizedDelimiter:
-		return s.delimiter(parent, n.Delimiter)
+		d := n.Delimiter
+		d.Span = n.Span
+		return s.delimiter(parent, d)
 	case *Group:
 		return s.list(parent, n.Body)
 	case *Alphabet:
