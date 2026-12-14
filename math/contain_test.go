@@ -84,3 +84,27 @@ func TestOrdinaryFormulaKeepsItsMeasuredWidth(t *testing.T) {
 		t.Fatalf("ordinary formula width %v, want positive", out.Width)
 	}
 }
+
+func TestOverhangingInk(t *testing.T) {
+	for _, source := range []string{`\widehat{x}`, `\int`} {
+		out := render(t, source, false)
+		err := out.Paths(func(path []Segment) error {
+			checkPathWidth(t, path, out.Width)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func checkPathWidth(t *testing.T, path []Segment, width float32) {
+	t.Helper()
+	for _, seg := range path {
+		for _, p := range seg.Args() {
+			if p.X < 0 || p.X > width {
+				t.Errorf("ink at %v outside [0,%v]", p.X, width)
+			}
+		}
+	}
+}
