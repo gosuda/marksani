@@ -27,7 +27,7 @@ func TestLegacyOSCSize(t *testing.T) {
 func checkOSC(t *testing.T, part string, index, count int) {
 	t.Helper()
 	if strings.Count(part, "\a") != 1 || !strings.HasSuffix(part, "\a") {
-		t.Fatal("expected one OSC per envelope")
+		t.Fatal("expected one OSC per part")
 	}
 	switch index {
 	case 0:

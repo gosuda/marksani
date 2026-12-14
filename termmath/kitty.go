@@ -14,7 +14,7 @@ func (c Capability) kitty(out *strings.Builder, payload string, cells image.Poin
 		if n == len(payload) {
 			more = "0"
 		}
-		c.emit(out, "\x1b_G"+header+"m="+more+";"+payload[:n]+st)
+		out.WriteString("\x1b_G" + header + "m=" + more + ";" + payload[:n] + st)
 		header = "q=2,"
 		payload = payload[n:]
 	}

@@ -41,6 +41,7 @@ func TestRoundTrip(t *testing.T) {
 	e := env
 	e.Tmux = true
 	e.Passthrough = true
+	e.TmuxFrameBytes = 1 << 20
 	for protocol, response := range map[tm.Protocol]tm.Responses{tm.Kitty: kitty, tm.ITerm: inline, tm.Sixel: sixel} {
 		t.Run(string(protocol), func(t *testing.T) {
 			roundTrip(t, src, e, response, protocol)
@@ -74,20 +75,33 @@ func roundTrip(t *testing.T, src *image.RGBA, e tm.Environment, response tm.Resp
 }
 
 func unwrap(t *testing.T, s string, protocol tm.Protocol) string {
-	var raw strings.Builder
-	frames := regexp.MustCompile(`\x1bPtmux;((?:[^\x1b]|\x1b\x1b)*)\x1b\\`).FindAllStringSubmatch(s, -1)
-	if len(frames) < 2 {
-		t.Fatal("not chunked")
+	frame := regexp.MustCompile(`^\x1bPtmux;((?:[^\x1b]|\x1b\x1b)*)\x1b\\$`).FindStringSubmatch(s)
+	if frame == nil {
+		t.Fatal("expected one envelope to prevent a cursor reset mid-image")
 	}
-	for i, frame := range frames {
-		checkFrame(t, protocol, strings.ReplaceAll(frame[1], "\x1b\x1b", "\x1b"), i, len(frames))
-		raw.WriteString(strings.ReplaceAll(frame[1], "\x1b\x1b", "\x1b"))
-		s = strings.TrimPrefix(s, frame[0])
+	raw := strings.ReplaceAll(frame[1], "\x1b\x1b", "\x1b")
+	if protocol == tm.Sixel {
+		return requireSingleSixel(t, raw)
 	}
-	if s != "" {
-		t.Fatal("malformed passthrough")
+	end := "\x1b\\"
+	if protocol == tm.ITerm {
+		end = "\a"
 	}
-	return raw.String()
+	parts := strings.Split(strings.TrimSuffix(raw, end), end)
+	if len(parts) < 2 || !strings.HasSuffix(raw, end) {
+		t.Fatal("missing inner chunks or terminator")
+	}
+	for i, part := range parts {
+		checkFrame(t, protocol, part+end, i, len(parts))
+	}
+	return raw
+}
+
+func requireSingleSixel(t *testing.T, raw string) string {
+	if _, ok := strings.CutSuffix(raw, "\x1b\\"); !ok || len(raw) <= 4096 || strings.Count(raw, "\x1bP") != 1 {
+		t.Fatal("expected a continuous sixel DCS")
+	}
+	return raw
 }
 
 func decodePNG(t *testing.T, s string) image.Image {

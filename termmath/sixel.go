@@ -7,6 +7,8 @@ import (
 	"strings"
 )
 
+const paletteSize = 216
+
 type plane struct {
 	last int
 	mask byte
@@ -50,9 +52,9 @@ func band(src *image.RGBA, y int, planes []plane) {
 }
 
 func (c Capability) sixel(src *image.RGBA) (string, error) {
-	var out, buf strings.Builder
+	var buf strings.Builder
 	fmt.Fprintf(&buf, "\x1bP0;1;0q\"1;1;%d;%d", src.Rect.Dx(), src.Rect.Dy())
-	planes := make([]plane, 216)
+	planes := make([]plane, paletteSize)
 	for i := range planes {
 		planes[i].last = -1
 	}
@@ -62,19 +64,15 @@ func (c Capability) sixel(src *image.RGBA) (string, error) {
 		}
 		band(src, src.Rect.Min.Y+offset, planes)
 		writePlanes(&buf, planes)
-		if out.Len()+buf.Len() > maxBytes {
+		if buf.Len() > maxBytes {
 			return "", ErrSize
-		}
-		if buf.Len() >= chunk {
-			c.drain(&out, &buf)
 		}
 	}
 	buf.WriteString(st)
-	c.drain(&out, &buf)
-	if out.Len() > maxBytes {
+	if buf.Len() > maxBytes {
 		return "", ErrSize
 	}
-	return out.String(), nil
+	return buf.String(), nil
 }
 
 func writePlanes(buf *strings.Builder, planes []plane) {
@@ -88,14 +86,4 @@ func writePlanes(buf *strings.Builder, planes []plane) {
 		buf.WriteString(p.data.String())
 		*p = plane{last: -1}
 	}
-}
-
-func (c Capability) drain(out, buf *strings.Builder) {
-	data := buf.String()
-	for len(data) > 0 {
-		n := min(chunk, len(data))
-		c.emit(out, data[:n])
-		data = data[n:]
-	}
-	buf.Reset()
 }

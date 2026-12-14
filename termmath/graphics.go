@@ -30,21 +30,37 @@ func validSize(size image.Point) bool {
 	return size.X > 0 && size.Y > 0 && size.X <= 16384 && size.Y <= 16384 && size.X <= 2_000_000/size.Y
 }
 
+func (c Capability) footprint(size, available image.Point) (image.Point, error) {
+	if !validSize(size) {
+		return image.Point{}, ErrSize
+	}
+	if c.Protocol == Sixel && (size.X > c.sixelRaster.X || size.Y > c.sixelRaster.Y) {
+		return image.Point{}, ErrSize
+	}
+	cells := image.Pt(1+(size.X-1)/c.cell.X, 1+(size.Y-1)/c.cell.Y)
+	if cells.X > available.X || cells.Y > available.Y || cells.Y > 4096 {
+		return image.Point{}, ErrSize
+	}
+	return cells, nil
+}
+
 func (c Capability) Encode(src *image.RGBA, available image.Point, id uint32) (Placement, error) {
 	if src == nil || c.cell == (image.Point{}) {
 		return Placement{}, ErrUnsupported
 	}
-	size := src.Rect.Size()
-	if !validSize(size) {
-		return Placement{}, ErrSize
-	}
-	cells := image.Pt(1+(size.X-1)/c.cell.X, 1+(size.Y-1)/c.cell.Y)
-	if cells.X > available.X || cells.Y > available.Y || cells.Y > 4096 {
-		return Placement{}, ErrSize
+	cells, err := c.footprint(src.Rect.Size(), available)
+	if err != nil {
+		return Placement{}, err
 	}
 	data, err := c.encode(src, cells, id)
 	if err != nil {
 		return Placement{}, err
+	}
+	if c.tmux {
+		data, err = c.passthrough(data)
+		if err != nil {
+			return Placement{}, err
+		}
 	}
 	rows := make([]string, cells.Y)
 	line := strings.Repeat(" ", cells.X)
@@ -52,6 +68,27 @@ func (c Capability) Encode(src *image.RGBA, available image.Point, id uint32) (P
 		rows[i] = line
 	}
 	return Placement{rows, data}, nil
+}
+
+func (c Capability) passthrough(data string) (string, error) {
+	const prefix = "\x1bPtmux;"
+	n := len(prefix) + len(data) + strings.Count(data, "\x1b") + len(st)
+	if n > min(maxBytes, c.tmuxFrameBytes) {
+		return "", ErrSize
+	}
+	var out strings.Builder
+	out.Grow(n)
+	out.WriteString(prefix)
+	for len(data) > 0 {
+		part, rest, found := strings.Cut(data, "\x1b")
+		out.WriteString(part)
+		if found {
+			out.WriteString("\x1b\x1b")
+		}
+		data = rest
+	}
+	out.WriteString(st)
+	return out.String(), nil
 }
 
 func (c Capability) acceptsPNG(id uint32) bool {
@@ -91,14 +128,4 @@ func encodePNG(src *image.RGBA) (string, error) {
 		return "", ErrSize
 	}
 	return base64.StdEncoding.EncodeToString(buf.Bytes()), nil
-}
-
-func (c Capability) emit(out *strings.Builder, s string) {
-	if !c.tmux {
-		out.WriteString(s)
-		return
-	}
-	out.WriteString("\x1bPtmux;")
-	out.WriteString(strings.ReplaceAll(s, "\x1b", "\x1b\x1b"))
-	out.WriteString(st)
 }

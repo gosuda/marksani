@@ -20,16 +20,21 @@ type Environment struct {
 	Term, Program                                         string
 	Foreground, Remote, Screen, Nested, Tmux, Passthrough bool
 	Cell                                                  image.Point
+	TmuxFrameBytes                                        int
 }
 type Responses struct {
 	QueryID                      uint32
 	Graphics, PrimaryDA          string
 	Inline, Multipart, Scrolling bool
+	SixelRaster                  image.Point
+	SixelRegisters               int
 }
 type Capability struct {
 	Protocol        Protocol
 	cell            image.Point
 	tmux, multipart bool
+	tmuxFrameBytes  int
+	sixelRaster     image.Point
 }
 
 func Detect(env Environment, replies Responses) Capability {
@@ -39,7 +44,7 @@ func Detect(env Environment, replies Responses) Capability {
 	if !transport(env) {
 		return Capability{}
 	}
-	return Capability{choose(env, replies), env.Cell, env.Tmux, replies.Multipart}
+	return Capability{choose(env, replies), env.Cell, env.Tmux, replies.Multipart, env.TmuxFrameBytes, replies.SixelRaster}
 }
 
 func transport(env Environment) bool {
@@ -47,7 +52,7 @@ func transport(env Environment) bool {
 		return false
 	}
 	if env.Tmux {
-		return env.Passthrough
+		return env.Passthrough && env.TmuxFrameBytes > 0
 	}
 	return !strings.HasPrefix(env.Term, "screen") && !strings.HasPrefix(env.Term, "tmux")
 }
@@ -59,7 +64,7 @@ func choose(env Environment, r Responses) Protocol {
 	if !env.Remote && env.Program == "iTerm.app" && r.Inline {
 		return ITerm
 	}
-	if sixelDA(r.PrimaryDA) {
+	if r.SixelRegisters >= paletteSize && min(r.SixelRaster.X, r.SixelRaster.Y) > 0 && sixelDA(r.PrimaryDA) {
 		return Sixel
 	}
 	return Unicode

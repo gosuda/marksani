@@ -12,12 +12,6 @@ import (
 
 func checkFrame(t *testing.T, protocol tm.Protocol, part string, index, count int) {
 	t.Helper()
-	if protocol == tm.Sixel {
-		if len(part) == 0 || len(part) > 4096 {
-			t.Fatalf("sixel chunk %d: %d bytes", index, len(part))
-		}
-		return
-	}
 	if protocol == tm.ITerm {
 		checkOSC(t, part, index, count)
 		return
