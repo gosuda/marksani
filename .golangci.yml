@@ -21,6 +21,8 @@ linters:
   settings:
     cyclop:
       max-complexity: 9
+    dupl:
+      threshold: 150
     gocognit:
       min-complexity: 14
     govet:
