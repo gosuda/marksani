@@ -1,0 +1,7 @@
+{"id":"fences-1","source":"original","license":"Apache-2.0","markdown":"```\nopen","expected":{"kind":"document","children":[{"kind":"code_block","text":"open\n"}]}}
+{"id":"fences-2","source":"original","license":"Apache-2.0","markdown":"````\nx\n```\ny\n````","expected":{"kind":"document","children":[{"kind":"code_block","text":"x\n```\ny\n"}]}}
+{"id":"fences-3","source":"original","license":"Apache-2.0","markdown":"```go extra=1\nx\n`````","expected":{"kind":"document","children":[{"kind":"code_block","text":"x\n","info":"go"}]}}
+{"id":"fences-4","source":"original","license":"Apache-2.0","markdown":"````md\n```x\ny\n```\n````","expected":{"kind":"document","children":[{"kind":"code_block","text":"```x\ny\n```\n","info":"md"}]}}
+{"id":"fences-5","source":"original","license":"Apache-2.0","markdown":"~~~log\na\n~~~","expected":{"kind":"document","children":[{"kind":"code_block","text":"a\n","info":"log"}]}}
+{"id":"fences-6","source":"original","license":"Apache-2.0","markdown":"~~~\nx\n```","expected":{"kind":"document","children":[{"kind":"code_block","text":"x\n```\n"}]}}
+{"id":"fences-7","source":"original","license":"Apache-2.0","markdown":"> ```py\n> 2\n> ```","expected":{"kind":"document","children":[{"kind":"quote","children":[{"kind":"code_block","text":"2\n","info":"py"}]}]}}
