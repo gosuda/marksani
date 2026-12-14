@@ -1,0 +1,9 @@
+.worktrees/
+/bin/
+*.exe
+*.test
+*.prof
+coverage.out
+coverage.html
+go.work
+go.work.sum
