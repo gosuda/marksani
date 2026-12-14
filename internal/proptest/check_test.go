@@ -212,7 +212,7 @@ func TestHiddenAllocation(t *testing.T) {
 }
 
 func TestLoopDeadline(t *testing.T) {
-	if os.Getenv("MENDMARK_LOOP_CHILD") == "1" {
+	if os.Getenv("MARKSANI_LOOP_CHILD") == "1" {
 		_ = Totality(func([][]byte, func(Snapshot)) {
 			for {
 				runtime.Gosched()
@@ -223,7 +223,7 @@ func TestLoopDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "go", "test", "-count=1", "-timeout=6s", "-run=^TestLoopDeadline$", ".")
-	cmd.Env = append(os.Environ(), "MENDMARK_LOOP_CHILD=1")
+	cmd.Env = append(os.Environ(), "MARKSANI_LOOP_CHILD=1")
 	out, err := cmd.CombinedOutput()
 	if err == nil || !bytes.Contains(out, []byte("renderer deadline exceeded")) {
 		t.Fatalf("watchdog failed: %v: %s", err, out)

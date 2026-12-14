@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	tm "github.com/gosuda/mendmark/termmath"
+	tm "github.com/gosuda/marksani/termmath"
 )
 
 func checkFrame(t *testing.T, protocol tm.Protocol, part string, index, count int) {
