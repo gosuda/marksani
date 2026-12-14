@@ -86,6 +86,45 @@ func TestScanDollarLookalikes(t *testing.T) {
 	}
 }
 
+func TestScanNumericCloserDoesNotReopen(t *testing.T) {
+	checkOnlyDollarMatch(t, "$5+2$원, 수식 ", "$x$", "")
+	checkOnlyDollarMatch(t, "$２^3$９, ", "$α$", "")
+}
+
+func TestScanPriceBeforeCodeSpan(t *testing.T) {
+	checkOnlyDollarMatch(t, "$5 (`$x$`) and ", "$y$", "")
+	checkOnlyDollarMatch(t, "$5 - ``$x$`` then ", "$α$", "")
+	checkOnlyDollarMatch(t, "$5 (`", "$x$", ")")
+}
+
+func TestScanCodeSpanWithIndentedContinuation(t *testing.T) {
+	checkOnlyDollarMatch(t, "Use `literal $x$\n    continuation`. ", "$y$", "")
+	checkOnlyDollarMatch(t, "Use ``literal $x$\r\n\tcontinuation``. ", "$β$", "")
+}
+
+func TestScanIndentedParagraphContinuation(t *testing.T) {
+	checkOnlyDollarMatch(t, "paragraph\n    ", "$x$", "")
+	checkOnlyDollarMatch(t, "paragraph\r\n\t", "$β$", "")
+	checkOnlyDollarMatch(t, "intro\n\n    $x$\n\t$y$\n", "$z$", "")
+}
+
+func TestScanCodeOpenerAfterEscapedBacktick(t *testing.T) {
+	checkOnlyDollarMatch(t, "`a` \\``$x$` ", "$y$", "")
+	checkOnlyDollarMatch(t, "`a` \\```$x$`` ", "$y$", "")
+	checkOnlyDollarMatch(t, "`a` \\`", "$x$", "`")
+	checkOnlyDollarMatch(t, "`a` \\``", "$x$", "``")
+}
+
+func checkOnlyDollarMatch(t *testing.T, before, formula, after string) {
+	t.Helper()
+	source := before + formula + after
+	start, end := len(before), len(before)+len(formula)
+	want := Match{Span: Span{start, end}, Body: Span{start + 1, end - 1}}
+	if got := Scan(source); len(got) != 1 || got[0] != want {
+		t.Errorf("Scan(%q) = %+v, want %+v", source, got, want)
+	}
+}
+
 func TestScanOpenAndCurrency(t *testing.T) {
 	for _, tc := range []struct {
 		source, body  string
