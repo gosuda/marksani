@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/gosuda/mendmark/internal/corpus"
+	"github.com/gosuda/marksani/internal/corpus"
 )
 
 func TestCommentBoundaries(t *testing.T) {
