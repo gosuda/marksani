@@ -1,0 +1,147 @@
+package math
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestScanPreservesSource(t *testing.T) {
+	const prefix = "π `ignore $x$` \\$7 "
+	const first = `$a\$b$`
+	const second = "~~~math\r\n  x% note\r\n~~~~\r\n"
+	const between = "\n```go\n$not$\n```\n    $code$\n"
+	const source = prefix + first + between + second
+	const a = len(prefix)
+	const b = a + len(first) + len(between)
+	want := []Match{
+		{Span{a, a + len(first)}, Span{a + 1, a + len(first) - 1}, false, false},
+		{Span{b, len(source)}, Span{b + 9, len(source) - 6}, true, false},
+	}
+	if got := Scan(source); !slices.Equal(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestDisplayIndent(t *testing.T) {
+	for _, source := range []string{"$$\n    x\n$$", "\\[\r\n\tx\r\n\\]"} {
+		got := Scan(source)
+		if len(got) != 1 || got[0].Open || !got[0].Display || got[0].Span != (Span{0, len(source)}) {
+			t.Errorf("Scan(%q) = %+v", source, got)
+		}
+	}
+	if got := Scan("    $$x$$\n\t\\[x\\]"); len(got) != 0 {
+		t.Errorf("indented code matched: %+v", got)
+	}
+}
+
+func TestScanDollarLookalikes(t *testing.T) {
+	for _, tc := range []struct{ source, formula string }{
+		{`$5`, ``},
+		{`5$`, ``},
+		{`US$10`, ``},
+		{`₩5,000`, ``},
+		{`가격은 $5 또는 $10입니다`, ``},
+		{`$5 and $6`, ``},
+		{`$5 and $10`, ``},
+		{`a $5 b $6 c`, ``},
+		{`$5$`, ``},
+		{`$1,250.00$`, ``},
+		{`$９`, ``},
+		{`$5 + $10`, ``},
+		{`$5+2 $`, ``},
+		{`$5+2$９`, ``},
+		{`$5+2$원`, ``},
+		{`$ x $`, ``},
+		{`$HOME$`, ``},
+		{`$(date)`, ``},
+		{`${VAR}`, ``},
+		{`$x$`, `$x$`},
+		{`$X$`, `$X$`},
+		{`$0$`, `$0$`},
+		{`$2+3$`, `$2+3$`},
+		{`$2^n$`, `$2^n$`},
+		{`$3\pi$`, `$3\pi$`},
+		{`$5 and $x$`, `$x$`},
+		{`Costs $5 ($x$).`, `$x$`},
+		{`$５:$2+3$`, `$2+3$`},
+		{"literal ` then $x$", "$x$"},
+		{"literal `` and `hidden $y$` then $x$", "$x$"},
+		{`$5 and $6 then $2+3$`, `$2+3$`},
+		{`가격 $5, 수식 $x$`, `$x$`},
+	} {
+		got := Scan(tc.source)
+		if tc.formula == "" {
+			if len(got) != 0 {
+				t.Errorf("Scan(%q) = %+v, want text", tc.source, got)
+			}
+			continue
+		}
+		start := strings.Index(tc.source, tc.formula)
+		end := start + len(tc.formula)
+		want := Match{Span: Span{start, end}, Body: Span{start + 1, end - 1}}
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("Scan(%q) = %+v, want %+v", tc.source, got, want)
+		}
+	}
+}
+
+func TestScanOpenAndCurrency(t *testing.T) {
+	for _, tc := range []struct {
+		source, body  string
+		display, open bool
+	}{
+		{`$x$5`, `x$5`, false, true},
+		{`$x$９`, `x$９`, false, true},
+		{`$x $`, `x $`, false, true},
+		{`\(a\)`, `a`, false, false},
+		{`\[a\]`, `a`, true, false},
+		{`$$ x $$`, ` x `, true, false},
+		{`\(a`, `a`, false, true},
+		{`\[a`, `a`, true, true},
+		{`$$x$`, `x$`, true, true},
+		{"```math\nx", "x", true, true},
+	} {
+		got := Scan(tc.source)
+		if len(got) != 1 {
+			t.Fatalf("Scan(%q) = %+v", tc.source, got)
+		}
+		m := got[0]
+		if m.Open != tc.open || m.Display != tc.display || tc.source[m.Body.Start:m.Body.End] != tc.body {
+			t.Errorf("Scan(%q) = %+v", tc.source, m)
+		}
+	}
+	for _, source := range []string{`$ x$`, `\$x\$`, `\[ \]`, "$\u00a0x$"} {
+		if got := Scan(source); len(got) != 0 {
+			t.Errorf("Scan(%q) = %+v", source, got)
+		}
+	}
+}
+
+func TestDrawMeasuredEmLayout(t *testing.T) {
+	formula := mustParse(t, `\text{ab}+\frac{a}{b}\tag{1}`)
+	if got := formula.Spoken(); got != "ab + fraction a over b end fraction tag (1)" {
+		t.Fatalf("spoken: %q", got)
+	}
+	out, err := testFont(t).LayoutEm(formula, halfEmText{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Glyphs) != 3 || len(out.Rules) != 1 || len(out.Texts) != 2 || out.Texts[0].Size != 1 {
+		t.Fatalf("items: %+v", out)
+	}
+	checkFirstTextBox(t, out)
+	paths := 0
+	if err := out.Paths(func([]Segment) error { paths++; return nil }); err != nil || paths != 6 {
+		t.Fatalf("painted %d paths: %v", paths, err)
+	}
+}
+
+func checkFirstTextBox(t *testing.T, out *Layout) {
+	t.Helper()
+	var boxes []Box
+	out.Boxes(func(b Box) bool { boxes = append(boxes, b); return false })
+	if len(boxes) != 1 || boxes[0].Width != 1 || boxes[0].Span != (Span{0, 9}) {
+		t.Fatalf("first text box: %+v", boxes)
+	}
+}
