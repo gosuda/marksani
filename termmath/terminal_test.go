@@ -6,9 +6,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"image"
+	"image/color"
 	"image/draw"
 	"image/png"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -39,7 +41,7 @@ func TestRoundTrip(t *testing.T) {
 	e := env
 	e.Tmux = true
 	e.Passthrough = true
-	for protocol, response := range map[tm.Protocol]tm.Responses{tm.Kitty: kitty, tm.ITerm: inline} {
+	for protocol, response := range map[tm.Protocol]tm.Responses{tm.Kitty: kitty, tm.ITerm: inline, tm.Sixel: sixel} {
 		t.Run(string(protocol), func(t *testing.T) {
 			roundTrip(t, src, e, response, protocol)
 		})
@@ -58,7 +60,12 @@ func roundTrip(t *testing.T, src *image.RGBA, e tm.Environment, response tm.Resp
 		}
 	}
 	wire := unwrap(t, placement.Graphics, protocol)
-	decoded := decodePNG(t, wire)
+	var decoded image.Image
+	if protocol == tm.Sixel {
+		decoded = decodeSixel(t, wire)
+	} else {
+		decoded = decodePNG(t, wire)
+	}
 	dst := image.NewRGBA(image.Rect(0, 0, 129, 67))
 	draw.Draw(dst, dst.Bounds(), decoded, image.Point{}, draw.Src)
 	if !bytes.Equal(dst.Pix, src.Pix) {
@@ -110,6 +117,59 @@ func decodeParts(t *testing.T, s string, payload *strings.Builder) {
 	for frame := range strings.SplitSeq(s, "\a") {
 		if part, ok := strings.CutPrefix(frame, "\x1b]1337;FilePart="); ok {
 			payload.WriteString(part)
+		}
+	}
+}
+
+func number(t *testing.T, s string) int {
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func decodeSixel(t *testing.T, s string) image.Image {
+	dst := image.NewRGBA(image.Rect(0, 0, 129, 67))
+	body, ok := strings.CutPrefix(s, "\x1bP0;1;0q\"1;1;129;67")
+	if !ok {
+		t.Fatal("sixel framing")
+	}
+	tokens := regexp.MustCompile(`#[0-9]+(?:;2;[0-9]+;[0-9]+;[0-9]+)?|![0-9]+\?|.`)
+	colors := map[string]color.RGBA{}
+	var ink color.RGBA
+	x, y := 0, 0
+	for _, tok := range tokens.FindAllString(strings.TrimSuffix(body, "\x1b\\"), -1) {
+		switch tok[0] {
+		case '$':
+			x = 0
+		case '-':
+			x = 0
+			y += 6
+		case '!':
+			x += number(t, tok[1:len(tok)-1])
+		case '#':
+			fields := strings.Split(tok, ";")
+			if len(fields) == 5 {
+				colors[fields[0]] = color.RGBA{channel(t, fields[2]), channel(t, fields[3]), channel(t, fields[4]), 255}
+			}
+			ink = colors[fields[0]]
+		default:
+			paint(dst, image.Pt(x, y), tok[0]-63, ink)
+			x++
+		}
+	}
+	return dst
+}
+
+func channel(t *testing.T, s string) byte {
+	return [...]byte{0, 51, 102, 153, 204, 255}[number(t, s)/20]
+}
+
+func paint(dst *image.RGBA, at image.Point, bits byte, ink color.RGBA) {
+	for i := range 6 {
+		if bits&(1<<i) != 0 {
+			dst.SetRGBA(at.X, at.Y+i, ink)
 		}
 	}
 }

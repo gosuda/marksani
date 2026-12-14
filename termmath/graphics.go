@@ -54,8 +54,15 @@ func (c Capability) Encode(src *image.RGBA, available image.Point, id uint32) (P
 	return Placement{rows, data}, nil
 }
 
+func (c Capability) acceptsPNG(id uint32) bool {
+	return c.Protocol == ITerm || (c.Protocol == Kitty && id != 0)
+}
+
 func (c Capability) encode(src *image.RGBA, cells image.Point, id uint32) (string, error) {
-	if c.Protocol != ITerm && (c.Protocol != Kitty || id == 0) {
+	if c.Protocol == Sixel {
+		return c.sixel(src)
+	}
+	if !c.acceptsPNG(id) {
 		return "", ErrUnsupported
 	}
 	payload, err := encodePNG(src)

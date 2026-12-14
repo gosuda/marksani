@@ -12,6 +12,12 @@ import (
 
 func checkFrame(t *testing.T, protocol tm.Protocol, part string, index, count int) {
 	t.Helper()
+	if protocol == tm.Sixel {
+		if len(part) == 0 || len(part) > 4096 {
+			t.Fatalf("sixel chunk %d: %d bytes", index, len(part))
+		}
+		return
+	}
 	if protocol == tm.ITerm {
 		checkOSC(t, part, index, count)
 		return
@@ -66,7 +72,10 @@ func noise(side int) *image.RGBA {
 }
 
 func TestGraphicsLimit(t *testing.T) {
-	src := noise(1040)
-	rejectSize(t, tm.Detect(env, kitty), src)
-	rejectSize(t, tm.Detect(env, inline), src)
+	src := noise(1022)
+	for protocol, response := range map[tm.Protocol]tm.Responses{tm.Kitty: kitty, tm.ITerm: inline, tm.Sixel: sixel} {
+		t.Run(string(protocol), func(t *testing.T) {
+			rejectSize(t, tm.Detect(env, response), src)
+		})
+	}
 }
