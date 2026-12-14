@@ -145,16 +145,23 @@ func dimensions(root xml.StartElement, svg []byte) (Figure, error) {
 			break
 		}
 	}
+	return parseViewBox(fields, svg)
+}
+
+func parseViewBox(fields []string, svg []byte) (Figure, error) {
 	if len(fields) != 4 {
 		return Figure{}, ErrViewBox
 	}
-	var size [2]float64
-	for i, field := range fields[2:] {
+	var box [4]float64
+	for i, field := range fields {
 		value, err := strconv.ParseFloat(field, 64)
-		if err != nil || !(value > 0) || math.IsInf(value, 1) {
+		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
 			return Figure{}, ErrViewBox
 		}
-		size[i] = value
+		box[i] = value
 	}
-	return Figure{SVG: svg, Width: size[0], Height: size[1]}, nil
+	if box[2] <= 0 || box[3] <= 0 {
+		return Figure{}, ErrViewBox
+	}
+	return Figure{SVG: svg, Width: box[2], Height: box[3]}, nil
 }

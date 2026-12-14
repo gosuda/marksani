@@ -15,7 +15,7 @@ func (fn engineFunc) SVG(ctx context.Context, src []byte) ([]byte, error) {
 }
 
 func TestClosedFence(t *testing.T) {
-	const svg = `<svg viewBox="0 0 42.5 17"></svg>`
+	const svg = `<svg viewBox="-12.5 0 42.5 17"></svg>`
 	fence := Fence{Language: "mermaid", Source: bytes.Repeat([]byte("a"), 16<<10), Closed: true}
 	r := Renderer{Mermaid: engineFunc(func(ctx context.Context, src []byte) ([]byte, error) {
 		deadline, ok := ctx.Deadline()
@@ -65,6 +65,10 @@ func TestRefusalAfterLayout(t *testing.T) {
 		want error
 	}{
 		{make([]byte, 16<<20+1), ErrOutputLimit},
+		{[]byte(`<svg viewBox="bad 0 42 17"/>`), ErrViewBox},
+		{[]byte(`<svg viewBox="0 NaN 42 17"/>`), ErrViewBox},
+		{[]byte(`<svg viewBox="-Inf 0 42 17"/>`), ErrViewBox},
+		{[]byte(`<svg viewBox="0 0 42 0"/>`), ErrViewBox},
 		{[]byte(`<svg viewBox="0 0 NaN 7"/>`), ErrViewBox},
 		{nil, context.Canceled},
 	} {
