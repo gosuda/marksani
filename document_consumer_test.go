@@ -74,6 +74,43 @@ func TestBlockStreamPrintsSealedRolesOnce(t *testing.T) {
 	}
 }
 
+func TestBlockStreamRetractsAnApparentFenceCloser(t *testing.T) {
+	const heading = "# 경로\r\n\r\n"
+	const diagram = "~~~d2\r\nnorth -> south\r\n~~~"
+	const rest = " not a closer\r\n"
+	const closeLine = "~~~\r\n"
+	var stream marksani.BlockStream
+	feedBlocks(t, &stream, []byte(heading+diagram))
+	first := stream.Preview()
+	requireBlockKinds(t, first.Sealed, marksani.Heading)
+	requireBlockKinds(t, first.Tail, marksani.CodeBlock)
+	anchor := first.Tail[0].Span.Start
+	if anchor != len(heading) || first.Tail[0].Fence != marksani.ClosedFence {
+		t.Fatalf("apparent closer must remain provisional at byte %d: %+v", len(heading), first)
+	}
+
+	feedBlocks(t, &stream, []byte(rest))
+	next := stream.Preview()
+	requireBlockKinds(t, next.Sealed)
+	requireBlockKinds(t, next.Tail, marksani.CodeBlock)
+	retracted := next.Tail[0]
+	if retracted.Span.Start != anchor || retracted.Fence != marksani.OpenFence || projectedText(retracted) != "north -> south\n~~~ not a closer\n" {
+		t.Fatalf("a disproved closer must return to the same code block: %+v", retracted)
+	}
+
+	feedBlocks(t, &stream, []byte(closeLine+"\r\nBelow\r\n"))
+	end := stream.Finish()
+	requireBlockKinds(t, end.Sealed, marksani.CodeBlock, marksani.Paragraph)
+	requireBlockKinds(t, end.Tail)
+	figure := end.Sealed[0]
+	if figure.Fence != marksani.ClosedFence || figure.Language != "d2" {
+		t.Fatalf("sealed figure lost its identity: %+v", figure)
+	}
+	if raw := string(stream.Source()[figure.Span.Start:figure.Span.End]); raw != diagram+rest+closeLine {
+		t.Fatalf("copy included the following paragraph or lost authored bytes: %q", raw)
+	}
+}
+
 type glyphPosition struct{ row, column int }
 
 type linkTarget struct {

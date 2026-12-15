@@ -106,6 +106,8 @@ Call `Finish` and apply that patch too. It has `Final` set and no tail. Reading 
 
 For example, the first empty line in `# Title\n\n[guide][r]` lets the heading enter scrollback. A later `\n\n[r]: https://example.org/` resolves the preview link without printing the heading again.
 
+A fence can look closed at the end of a chunk. If the next chunk adds text on that line, the apparent closer becomes code again. Keep the reading position by source byte, not by row number. For a diagram, reserve space in the preview but start layout only when a `CodeBlock` in `Sealed` has `Fence == marksani.ClosedFence`. Fit the result or the original code into that space. See the [streaming consumer tests](document_consumer_test.go).
+
 ## Markdown and limits
 
 Ordinary paragraphs and headings can become stable after an empty line. A later line can change the meaning of a list, a reference link, or a code block. Marksani conservatively keeps those regions in the preview until the end of input or the size limit. An unfinished delimiter never adds characters to the source.
