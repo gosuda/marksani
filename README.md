@@ -130,7 +130,7 @@ The root renderer does not invoke these packages. A diagram fence renders as cod
 
 Run `just check` with a C compiler, `just`, a Unix shell with `find`, and `golangci-lint` v2.16.0. It checks formatting, runs `go vet` and the linter, and runs `go test -race ./...`. Run the [adapter checks](diagram/README.md#mermaid) separately.
 
-Work on a branch and open a pull request. For rendering changes, include the input and the expected result.
+Work on a branch and open a pull request. For rendering changes, include the Markdown input and its expected meaning. The [example corpus](testdata/corpus/README.md) describes the cases and how to regenerate them. To exercise real fonts, follow the [math font setup](math/README.md#drawing).
 
 ## License
 
