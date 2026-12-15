@@ -3,7 +3,6 @@ package marksani
 import (
 	"bytes"
 	"errors"
-	"html"
 	"strings"
 	"unicode/utf8"
 )
@@ -19,61 +18,85 @@ type Snapshot struct {
 }
 
 type Stream struct {
-	source    []byte
+	input
 	committed strings.Builder
-	start     int
-	line      int
-	hold      bool
-	literal   bool
-	final     bool
 }
 
 func Render(src []byte) string {
-	s := Stream{source: src}
-	s.scan(0)
+	s := Stream{input: input{source: src}}
+	s.scan(0, s.commit)
 	return s.Finish().Committed
 }
 
 func (s *Stream) Write(p []byte) (int, error) {
+	return s.write(p, s.commit)
+}
+
+func (s *Stream) Snapshot() Snapshot {
+	return Snapshot{Committed: s.committed.String(), Tail: s.pending(len(s.source)).html(), Final: s.final}
+}
+
+func (s *Stream) Finish() Snapshot {
+	s.finish(s.commit)
+	return s.Snapshot()
+}
+
+func (s *Stream) commit(part region) {
+	s.committed.WriteString(part.html())
+}
+
+type input struct {
+	source  []byte
+	start   int
+	line    int
+	hold    bool
+	literal bool
+	final   bool
+}
+
+type region struct {
+	raw     []byte
+	base    int
+	literal bool
+}
+
+type seal func(region)
+
+func (s *input) Source() []byte {
+	return bytes.Clone(s.source)
+}
+
+func (s *input) write(p []byte, emit seal) (int, error) {
 	if s.final {
 		return 0, ErrClosed
 	}
 	from := len(s.source)
 	s.source = append(s.source, p...)
-	s.scan(from)
+	s.scan(from, emit)
 	return len(p), nil
 }
 
-func (s *Stream) Source() []byte {
-	return bytes.Clone(s.source)
-}
-
-func (s *Stream) Snapshot() Snapshot {
-	return Snapshot{Committed: s.committed.String(), Tail: s.fragment(len(s.source)), Final: s.final}
-}
-
-func (s *Stream) Finish() Snapshot {
-	s.commit(len(s.source))
+func (s *input) finish(emit seal) {
+	s.flush(len(s.source), emit)
 	s.final = true
-	return s.Snapshot()
 }
 
-func (s *Stream) scan(from int) {
+func (s *input) scan(from int, emit seal) {
 	for i := from; i < len(s.source); i++ {
 		if i-s.start == window {
-			s.spill(i)
+			s.spill(i, emit)
 		}
 		if s.source[i] == '\n' {
-			s.endLine(i + 1)
+			s.endLine(i+1, emit)
 		}
 	}
 }
 
-func (s *Stream) endLine(end int) {
+func (s *input) endLine(end int, emit seal) {
 	line := bytes.TrimSuffix(s.source[s.line:end-1], []byte{'\r'})
 	if len(line) == 0 {
 		if s.literal || !s.hold {
-			s.commit(end)
+			s.flush(end, emit)
 			s.literal = false
 			s.hold = false
 		}
@@ -114,7 +137,7 @@ func orderedItem(line []byte) bool {
 	return i > 0 && i < len(line) && (line[i] == '.' || line[i] == ')') && markerSpace(line[i:])
 }
 
-func (s *Stream) spill(end int) {
+func (s *input) spill(end int, emit seal) {
 	s.literal = true
 	start := end
 	for start > end-utf8.UTFMax+1 && !utf8.RuneStart(s.source[start]) {
@@ -123,22 +146,16 @@ func (s *Stream) spill(end int) {
 	if start < end && !utf8.FullRune(s.source[start:end]) {
 		end = start
 	}
-	s.commit(end)
+	s.flush(end, emit)
 }
 
-func (s *Stream) commit(end int) {
-	s.committed.WriteString(s.fragment(end))
-	s.start = end
+func (s *input) pending(end int) region {
+	return region{raw: s.source[s.start:end], base: s.start, literal: s.literal}
 }
 
-func (s *Stream) fragment(end int) string {
-	if s.start == end {
-		return ""
+func (s *input) flush(end int, emit seal) {
+	if s.start != end {
+		emit(s.pending(end))
+		s.start = end
 	}
-	part := s.source[s.start:end]
-	if s.literal {
-		text := strings.ToValidUTF8(string(part), "\ufffd")
-		return "<pre>" + html.EscapeString(text) + "</pre>\n"
-	}
-	return renderFragment(part)
 }
