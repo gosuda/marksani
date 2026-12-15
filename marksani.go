@@ -23,7 +23,7 @@ type Stream struct {
 }
 
 func Render(src []byte) string {
-	s := Stream{input: input{source: src}}
+	s := Stream{source: src}
 	s.scan(0, s.commit)
 	return s.Finish().Committed
 }

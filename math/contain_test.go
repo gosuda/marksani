@@ -10,16 +10,15 @@ import (
 func svgWidthAttribute(t *testing.T, line string) string {
 	t.Helper()
 	const prefix = `width="`
-	start := strings.Index(line, prefix)
-	if start < 0 {
+	_, rest, ok := strings.Cut(line, prefix)
+	if !ok {
 		t.Fatalf("exported line %q misses a width attribute", line)
 	}
-	rest := line[start+len(prefix):]
-	end := strings.Index(rest, `"`)
-	if end < 0 {
+	width, _, ok := strings.Cut(rest, `"`)
+	if !ok {
 		t.Fatalf("exported width in %q misses its closing quote", line)
 	}
-	return rest[:end]
+	return width
 }
 
 func checkNonnegativeOuterWidth(t *testing.T, out *Layout) {

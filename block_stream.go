@@ -8,7 +8,7 @@ type BlockStream struct {
 }
 
 func Blocks(src []byte) []Block {
-	s := BlockStream{input: input{source: bytes.Clone(src)}}
+	s := BlockStream{source: bytes.Clone(src)}
 	s.scan(0, s.commit)
 	return s.Finish().Sealed
 }

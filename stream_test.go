@@ -55,6 +55,7 @@ func checkStream(t *testing.T, src string, cuts ...int) {
 }
 
 func TestMarkdownAtEveryByteBoundary(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, src, want string }{
 		{"paragraphs", "# Notes\r\n\r\n**雪** & tea", "<h1>Notes</h1><p><strong>雪</strong> &amp; tea</p>"},
 		{"setext", "Title\n---\n", "<h2>Title</h2>"},
