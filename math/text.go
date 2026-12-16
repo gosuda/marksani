@@ -94,9 +94,7 @@ func NewTextFont(faces ...[]byte) (*TextFont, error) {
 	return &TextFont{faces: parsed}, nil
 }
 
-const shapingSize = 256
-
-func (t *TextFont) shape(text string, size float32, visit func(run shaping.Output, x float32)) {
+func (t *TextFont) shape(text string, visit func(shaping.Output)) {
 	if text == "" {
 		return
 	}
@@ -104,16 +102,14 @@ func (t *TextFont) shape(text string, size float32, visit func(run shaping.Outpu
 	for _, r := range text {
 		t.runes = append(t.runes, r)
 	}
-	input := shaping.Input{Text: t.runes, RunEnd: len(t.runes), Direction: di.DirectionLTR, Size: fixed.I(shapingSize)}
+	input := shaping.Input{Text: t.runes, RunEnd: len(t.runes), Direction: di.DirectionLTR}
 	runs := t.segmenter.Split(input, t.faces)
 	if len(runs) > 1 {
 		t.visualOrder(runs)
 	}
-	var x float32
 	for _, run := range runs {
-		output := t.shaper.Shape(run)
-		visit(output, x)
-		x += scaledPosition(output.Advance, size)
+		run.Size = fixed.I(int(run.Face.Upem()))
+		visit(t.shaper.ShapeNoExtents(run))
 	}
 }
 
@@ -150,28 +146,39 @@ func (t *TextFont) MeasureText(text string, size float32) TextMetrics {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var metrics TextMetrics
-	t.shape(text, size, func(run shaping.Output, _ float32) {
-		metrics.Width += scaledPosition(run.Advance, size)
-		metrics.Ascent = max(metrics.Ascent, scaledPosition(run.LineBounds.Ascent, size))
-		metrics.Descent = max(metrics.Descent, -scaledPosition(run.LineBounds.Descent, size))
+	var width float64
+	t.shape(text, func(run shaping.Output) {
+		scale := float64(size) / float64(run.Size)
+		var advance int64
+		for i := range run.Glyphs {
+			advance += int64(run.Glyphs[i].Advance)
+		}
+		width += float64(advance) * scale
+		metrics.Ascent = max(metrics.Ascent, float32(float64(run.LineBounds.Ascent)*scale))
+		metrics.Descent = max(metrics.Descent, float32(-float64(run.LineBounds.Descent)*scale))
 	})
+	metrics.Width = float32(width)
 	return metrics
 }
 
 func (t *TextFont) AppendOutline(path []Segment, text string, size float32) []Segment {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.shape(text, size, func(run shaping.Output, x float32) {
+	var x float64
+	t.shape(text, func(run shaping.Output) {
 		scale := size / float32(run.Face.Upem())
-		for _, glyph := range run.Glyphs {
-			origin := Point{X: x + scaledPosition(glyph.XOffset, size), Y: -scaledPosition(glyph.YOffset, size)}
+		position := float64(size) / float64(run.Size)
+		var advance int64
+		for i := range run.Glyphs {
+			glyph := &run.Glyphs[i]
+			origin := Point{
+				X: float32(x + float64(advance+int64(glyph.XOffset))*position),
+				Y: float32(-float64(glyph.YOffset) * position),
+			}
 			path = appendGlyphOutline(path, run.Face, glyph.GlyphID, origin, scale)
-			x += scaledPosition(glyph.Advance, size)
+			advance += int64(glyph.Advance)
 		}
+		x += float64(advance) * position
 	})
 	return path
-}
-
-func scaledPosition(v fixed.Int26_6, size float32) float32 {
-	return float32(v) * (size / (64 * shapingSize))
 }
