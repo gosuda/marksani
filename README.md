@@ -1,6 +1,6 @@
 # Marksani
 
-Marksani renders Markdown to HTML in Go. Use `Render` for a complete document or `Stream` to display text as it arrives. Both produce the same final HTML for the same bytes, regardless of where you split the input.
+Marksani turns Markdown into structured blocks or HTML in Go. Use blocks to lay out a terminal or native GUI without parsing HTML. The two outputs share Markdown rules and streaming boundaries.
 
 ## Install
 
@@ -27,6 +27,47 @@ func main() {
 ```
 
 This prints `<h1>Notes</h1>` followed by a newline. The root package uses Goldmark. It needs no server, credentials, fonts, or diagram engine.
+
+## Read blocks without HTML
+
+```go
+package main
+
+import (
+    "fmt"
+
+    "github.com/gosuda/marksani"
+)
+
+func main() {
+    src := []byte("## Tea **&amp;** coffee\n")
+    for _, block := range marksani.Blocks(src) {
+        for _, run := range block.Runs {
+            if run.Style&marksani.Strong != 0 {
+                fmt.Println(run.Text, string(src[run.Span.Start:run.Span.End]))
+            }
+        }
+    }
+}
+```
+
+This prints `& &amp;`: the visible character and its original spelling. All spans are half-open byte ranges in the original input, not rune indexes or screen coordinates.
+
+`Block.Kind` determines which fields a block carries:
+
+| `Block.Kind` | Content |
+| --- | --- |
+| `Paragraph`, `Heading`, `Rule` | `Paragraph` and `Heading` carry `Runs`; `Heading` also has `Level`, and a rule has no content |
+| `Quote`, `OrderedList`, `UnorderedList`, `ListItem` | `Children`. Lists carry `Tight`, ordered lists also carry `Start`. A list item's `Task` is `TaskOpen`, `TaskDone` or empty for an ordinary item. |
+| `Table` | Contains a `TableHeader` then `TableRow` entries, with `TableCell` children each holding `Align` and `Runs` |
+| `CodeBlock` | `Language`, `Fence` (`OpenFence` or `ClosedFence`; zero for indented code), and `Runs` without fence markers |
+| `Literal` | Readable source when a limit is reached or when block ranges cannot be put in source order |
+
+A literal block keeps the first line’s indentation but excludes an enclosing quote or list marker and its separator.
+
+`Run.Kind` distinguishes `Text`, `InlineCode`, `SoftBreak`, `HardBreak` and `Image`. Combine `Strong`, `Emphasis` and `Strike` as bits in `Style`. A terminal chooses its own wrapping and attributes. A GUI can retain the same runs for shaping, accessibility and hit testing.
+
+Raw HTML tags do not become controls. Marksani never opens a link or fetches an image. Only absolute HTTP and HTTPS destinations can populate `Link` or `ImageURL`. Treat text and targets as data, not HTML, terminal escapes or permission to open a resource.
 
 ## Display a stream
 
@@ -57,15 +98,25 @@ func main() {
 
 `Write` copies the input. `Source()` returns a separate copy of all original bytes, including invalid UTF-8 and incomplete markup. Use it for copy or save, not the displayed HTML. Keep each stream on one goroutine and do not copy it after the first write. Separate streams and calls to `Render` can run concurrently.
 
+### Stream blocks
+
+Use a zero-value `BlockStream` for non-HTML output. Call `Write` as bytes arrive and `Preview` when the display is ready. Append `Patch.Sealed` once and replace the entire previous preview with `Patch.Tail`. Unlike `Snapshot.Committed`, `Sealed` contains only the new blocks since the last delivery.
+
+Call `Finish` and apply that patch too. It has `Final` set and no tail. Reading again never repeats a sealed block. `Through` counts accepted bytes, including hidden markup. `Source()` returns a copy of those bytes. Each stream has one writer. Returned blocks belong to the caller and can outlive the stream.
+
+For example, the first empty line in `# Title\n\n[guide][r]` lets the heading enter scrollback. A later `\n\n[r]: https://example.org/` resolves the preview link without printing the heading again.
+
+A fence can look closed at the end of a chunk. If the next chunk adds text on that line, the apparent closer becomes code again. Keep the reading position by source byte, not by row number. For a diagram, reserve space in the preview but start layout only when a `CodeBlock` in `Sealed` has `Fence == marksani.ClosedFence`. Fit the result or the original code into that space. See the [streaming consumer tests](document_consumer_test.go).
+
 ## Markdown and limits
 
 Ordinary paragraphs and headings can become stable after an empty line. A later line can change the meaning of a list, a reference link, or a code block. Marksani conservatively keeps those regions in the preview until the end of input or the size limit. An unfinished delimiter never adds characters to the source.
 
-The parser receives at most 32 KiB at once. If a pending region exceeds this limit, Marksani emits escaped literal text in bounded pieces through the next empty line. Markdown resumes after that line. References do not cross a literal fallback. The limit applies to pending text, not the whole document.
+The parser receives at most 32 KiB at once. If a pending region exceeds this limit, HTML uses escaped literal text in bounded pieces through the next empty line, while the structured reader uses literal blocks. Markdown resumes after that line. References do not cross a literal fallback. The limit applies to pending text, not the whole document.
 
-Within a region the renderer limits the syntax tree to 128 levels, estimates at most 16,384 table cells, and allows 256 KiB of resolved reference destinations and titles. A region that exceeds these limits renders as escaped source. Invalid UTF-8 becomes replacement characters for display only.
+Within a region the renderer limits the syntax tree to 128 levels, estimates at most 16,384 table cells, and allows 256 KiB of resolved reference destinations and titles. A region that exceeds these limits renders as escaped source in HTML and as a literal block in the structured reader. Invalid UTF-8 becomes replacement characters for display only.
 
-`Write` scans new bytes. `Snapshot` renders the pending region on demand. Request snapshots at your display refresh rate rather than after every byte. The stream retains the source and committed HTML. Limit total input in your application if you need a hard memory budget.
+`Write` scans new bytes. `Snapshot` renders the pending region on demand. Request snapshots at your display refresh rate rather than after every byte. The HTML stream retains the source and committed HTML. The block stream retains the source and undelivered seals. Limit total input in your application if you need a hard memory budget.
 
 Raw HTML is disabled. Treat links and image locations as external content. Rendering Markdown does not grant permission to fetch a URL. Keep HTML fragments in an HTML body context, not in an attribute or script.
 
@@ -81,7 +132,7 @@ The root renderer does not invoke these packages. A diagram fence renders as cod
 
 Run `just check` with a C compiler, `just`, a Unix shell with `find`, and `golangci-lint` v2.16.0. It checks formatting, runs `go vet` and the linter, and runs `go test -race ./...`. Run the [adapter checks](diagram/README.md#mermaid) separately.
 
-Work on a branch and open a pull request. For rendering changes, include the input and the expected result.
+Work on a branch and open a pull request. For rendering changes, include the Markdown input and its expected meaning. The [example corpus](testdata/corpus/README.md) describes the cases and how to regenerate them. To exercise real fonts, follow the [math font setup](math/README.md#drawing).
 
 ## License
 

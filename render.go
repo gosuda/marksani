@@ -26,6 +26,7 @@ var (
 	errFragmentLimit = errors.New("marksani: fragment expansion limit")
 	fragmentParser   = parser.New(
 		parser.WithExtensions(inline.NewParser(), extension.NewTableParser(), extension.NewTaskListItemParser()),
+		parser.WithInlineParsers(util.Prioritized[parser.InlineParser](tableCodeParser{parser.NewCodeSpanParser()}, 99)),
 		parser.WithParagraphTransformers(util.Prioritized[parser.ParagraphTransformer](tableGuard{}, 150)),
 	)
 	fragmentRenderer = gmhtml.New(gmhtml.WithExtensions(
@@ -33,13 +34,25 @@ var (
 	))
 )
 
-func renderFragment(src []byte) string {
+func (r region) parse() ([]byte, ast.Node) {
+	src := r.raw
 	if !utf8.Valid(src) {
 		src = bytes.ToValidUTF8(src, []byte("\ufffd"))
 	}
-	if len(src) <= window {
+	if len(src) == 0 || r.literal || len(src) > window {
+		return src, nil
+	}
+	return src, parseFragment(src)
+}
+
+func (r region) html() string {
+	src, doc := r.parse()
+	if len(src) == 0 {
+		return ""
+	}
+	if doc != nil {
 		var buf strings.Builder
-		if doc := parseFragment(src); doc != nil && fragmentRenderer.Render(&buf, src, doc) == nil {
+		if fragmentRenderer.Render(&buf, src, doc) == nil {
 			return buf.String()
 		}
 	}

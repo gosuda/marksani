@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/gosuda/mendmark/internal/corpus"
+	"github.com/gosuda/marksani/internal/corpus"
 )
 
 var (

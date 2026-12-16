@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gosuda/mendmark/internal/corpus"
+	"github.com/gosuda/marksani/internal/corpus"
 )
 
 const directory = "testdata/corpus/"
