@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [depot-ubuntu-24.04, depot-macos-latest, depot-windows-2025]
     runs-on: depot-${{ matrix.os }}
     timeout-minutes: 15
     steps:
