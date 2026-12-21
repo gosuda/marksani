@@ -321,7 +321,7 @@ func (s *speaker) bounds(span Span, parent int) image.Rectangle {
 		if r.span.Start >= span.End {
 			break
 		}
-		if r.span.End <= span.End {
+		if r.span.End <= span.End && r.height > 0 {
 			left, top = min(left, r.left), min(top, r.top)
 			right, bottom = max(right, r.left+r.width), max(bottom, r.top+r.height)
 		}

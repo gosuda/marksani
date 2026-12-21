@@ -227,8 +227,12 @@ func (l *Layout) contain(root *box) {
 			}
 		}
 	}
+	// Keep spacer positions in Boxes for source mapping. A canceled
+	// excursion of the pen contributes no ink to the canvas.
 	for _, r := range l.regions {
-		lo, hi = min(lo, r.left), max(hi, r.left+r.width)
+		if r.height > 0 {
+			lo, hi = min(lo, r.left), max(hi, r.left+r.width)
+		}
 	}
 	l.Width = max(0, hi-lo)
 	if lo != 0 {

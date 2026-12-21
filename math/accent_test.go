@@ -150,3 +150,16 @@ func TestBarOverhangIsSelectable(t *testing.T) {
 		}
 	}
 }
+
+func TestCanceledSpaceKeepsHitBounds(t *testing.T) {
+	for _, command := range []string{`\overline`, `\underline`} {
+		for _, space := range []string{`\hspace{1em}\hspace{-1em}`, `\hspace{-1em}\hspace{1em}`, `\hspace{1em}{\hspace{-1em}}`} {
+			out, nodes := expressionOf(t, command+"{x"+space+"}y")
+			near(t, "canvas width", out.Width, 1000)
+			accent := nodes[childrenOf(nodes, 0)[0]]
+			if accent.Bounds.Min.X != 0 || accent.Bounds.Max.X != 500 {
+				t.Errorf("%s with %s extends beyond the bar: %v", command, space, accent.Bounds)
+			}
+		}
+	}
+}
