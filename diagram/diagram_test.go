@@ -80,6 +80,9 @@ func TestRefusalAfterLayout(t *testing.T) {
 		})}
 		figure, err := r.Render(ctx, fence)
 		checkLiteral(t, figure, err, fence.Source, tc.want)
+		if errors.Is(err, ErrInvalidSVG) != errors.Is(tc.want, ErrViewBox) {
+			t.Errorf("unexpected SVG classification for %v", err)
+		}
 	}
 }
 

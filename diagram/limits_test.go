@@ -10,15 +10,19 @@ import (
 )
 
 func TestExactOutputLimit(t *testing.T) {
-	svg := bytes.Repeat([]byte(" "), 16<<20)
-	copy(svg, `<svg viewBox="0 0 1 1"/>`)
-	r := Renderer{D2: engineFunc(func(context.Context, []byte) ([]byte, error) {
-		return svg, nil
-	})}
-	got, err := r.Render(t.Context(), Fence{"d2", nil, true})
-	if err != nil || !bytes.Equal(got.SVG, svg) {
-		t.Fatalf("exact limit: %d bytes, %v", len(got.SVG), err)
-	}
+	// This checks the size boundary. Keep scheduler load and race
+	// instrumentation from consuming the wall-clock layout budget.
+	synctest.Test(t, func(t *testing.T) {
+		svg := bytes.Repeat([]byte(" "), 16<<20)
+		copy(svg, `<svg viewBox="0 0 1 1"/>`)
+		r := Renderer{D2: engineFunc(func(context.Context, []byte) ([]byte, error) {
+			return svg, nil
+		})}
+		got, err := r.Render(t.Context(), Fence{"d2", nil, true})
+		if err != nil || !bytes.Equal(got.SVG, svg) {
+			t.Fatalf("exact limit: %d bytes, %v", len(got.SVG), err)
+		}
+	})
 }
 
 func TestTrailingData(t *testing.T) {
