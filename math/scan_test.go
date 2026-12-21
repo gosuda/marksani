@@ -258,6 +258,14 @@ func TestScanAfterInvalidDollar(t *testing.T) {
 	checkOnlyDollarMatch(t, "", `$x\$3 + y$`, "")
 }
 
+func TestScanFormulaAfterShellVariable(t *testing.T) {
+	checkOnlyDollarMatch(t, "Set $HOME to ", "$x$", "")
+	checkOnlyDollarMatch(t, "Set $HOME to\t", "$2+3$", ".")
+	checkOnlyDollarMatch(t, "Set $HOME to\u00a0", "$$ x $$", "")
+	checkOnlyDollarMatch(t, "Set $HOME to $5 and ", "$x$", "")
+	checkOnlyDollarMatch(t, `Set $HOME to \$5 and `, `$a\$b$`, "")
+}
+
 func TestScanLineEndings(t *testing.T) {
 	for _, lineEnd := range []string{"\n", "\r", "\r\n"} {
 		before := "```go" + lineEnd + "$x$" + lineEnd + "```" + lineEnd

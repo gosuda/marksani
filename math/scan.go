@@ -250,13 +250,16 @@ func nextInlineDollar(source string, start int) int {
 }
 
 func closing(source string, start int, close string) (int, bool) {
-	// After an invalid closer, keep the candidate open until another
-	// unescaped dollar arrives. Resume there instead of consuming it.
+	// A dollar after whitespace may open a new formula. For an attached
+	// invalid closer like $x$3, wait for the next unescaped dollar.
 	invalidDollar := false
 	for i := start; i < len(source); i++ {
 		if strings.HasPrefix(source[i:], close) {
 			if invalidDollar || close != "$" || currencySafe(source, i) {
 				return i, invalidDollar
+			}
+			if _, ok := opening(source[i:]); ok && spaceBefore(source, i) {
+				return i, true
 			}
 			invalidDollar = true
 		}
