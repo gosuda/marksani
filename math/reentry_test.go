@@ -56,13 +56,9 @@ func TestStabilityFontReentry(t *testing.T) {
 		near(t, "text descent", out.Descent, 200)
 		return
 	}
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestStabilityFontReentry$", "-test.timeout=5s")
+	cmd := exec.CommandContext(ctx, "go", "test", "-race", "-count=1", "-run=^TestStabilityFontReentry$", "-timeout=10s", ".")
 	cmd.Env = append(os.Environ(), "MARKSANI_REENTRY_CHILD=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("same-font Paths from text callbacks failed: %v\n%s", err, out)
