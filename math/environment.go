@@ -139,7 +139,6 @@ func (p *parser) row(scan *rowScan, row *Row) (bool, error) {
 			return false, err
 		}
 		row.Cells = append(row.Cells, body)
-		scan.cells++
 		tok, err := p.peek()
 		if err != nil {
 			return false, err
@@ -160,10 +159,18 @@ func (p *parser) row(scan *rowScan, row *Row) (bool, error) {
 	}
 }
 
+func (s *rowScan) trailing(row *Row, tok token) bool {
+	return isCommand(tok, "end") && len(s.env.Rows) > 0 && len(row.Cells) == 1 && len(row.Cells[0]) == 0 && row.Tag == nil
+}
+
 func (s *rowScan) check(row *Row, tok token) error {
 	switch {
-	case s.cells > MaxCells:
-		return failure(CodeLimit, tok.span, "%s has more than %d cells", s.env.Name, MaxCells)
+	case s.cells+len(row.Cells) > MaxCells && !s.trailing(row, tok):
+		span := tok.span
+		if cell := row.Cells[len(row.Cells)-1]; len(cell) > 0 {
+			span = cell[0].Range()
+		}
+		return failure(CodeLimit, span, "%s has more than %d cells", s.env.Name, MaxCells)
 	case tok.kind == tokAlign && len(row.Cells) >= s.limit:
 		return failure(CodeLimit, tok.span, "%s allows at most %d columns per row", s.env.Name, s.limit)
 	case isCommand(tok, "\\") && s.kind.singleRow:
@@ -175,6 +182,7 @@ func (s *rowScan) check(row *Row, tok token) error {
 }
 
 func (s *rowScan) append(row *Row, tok token) error {
+	s.cells += len(row.Cells)
 	s.env.Rows = append(s.env.Rows, *row)
 	if len(s.env.Rows) > MaxRows {
 		return failure(CodeLimit, tok.span, "%s has more than %d rows", s.env.Name, MaxRows)
@@ -190,8 +198,7 @@ func (p *parser) finish(scan *rowScan, row *Row, end token) error {
 	if name != scan.env.Name {
 		return failure(CodeSyntax, span, "\\end{%s} does not match \\begin{%s}", name, scan.env.Name)
 	}
-	trailing := len(scan.env.Rows) > 0 && len(row.Cells) == 1 && len(row.Cells[0]) == 0 && row.Tag == nil
-	if trailing {
+	if scan.trailing(row, end) {
 		return nil
 	}
 	return scan.append(row, end)

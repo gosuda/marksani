@@ -540,3 +540,50 @@ func FuzzParse(f *testing.F) {
 		assertRoundTrip(t, source)
 	})
 }
+
+func TestTrailingMatrixBreak(t *testing.T) {
+	const end = `\end{matrix}`
+	prefix := strings.TrimSuffix(matrix(16, MaxColumns), end)
+	for _, tail := range []string{"", `\\`, "\\\\ \t", "\\\\ % end\n", "\\\\ % end\r", "\\\\ % end\r\n"} {
+		env, ok := mustParse(t, prefix+tail+end).Body[0].(*Environment)
+		if !ok || len(env.Rows) != 16 {
+			t.Fatalf("unexpected matrix after trailing %q", tail)
+		}
+		for i, row := range env.Rows {
+			if len(row.Cells) != MaxColumns {
+				t.Errorf("row %d with trailing %q has %d cells", i, tail, len(row.Cells))
+			}
+		}
+	}
+	prefix += `\\`
+	for _, cell := range []string{"x", "&", `\\`} {
+		assertRefusal(t, refusal{prefix + cell + end, CodeLimit, Span{len(prefix), len(prefix) + len(cell)}, "cells"})
+	}
+}
+
+func TestTextEscapeSuggestions(t *testing.T) {
+	for _, ch := range []string{"$", "%", "&", "#", "_"} {
+		corrected := correctedText(t, ch)
+		node, ok := mustParse(t, corrected).Body[0].(*Text)
+		if !ok || node.Value != ch || node.Span != (Span{0, len(corrected)}) {
+			t.Errorf("%q returned %+v", corrected, node)
+		}
+	}
+	assertRefusal(t, refusal{`\text{^}`, CodeSyntax, Span{6, 7}, "unsupported"})
+	assertRefusal(t, refusal{`\text{\^}`, CodeUnknownCommand, Span{6, 8}, `\^`})
+}
+
+func correctedText(t *testing.T, ch string) string {
+	t.Helper()
+	source := `\text{` + ch + "}"
+	_, err := Parse(source)
+	diagnostic, ok := errors.AsType[*Error](err)
+	if !ok || diagnostic.Code != CodeSyntax || diagnostic.Span != (Span{6, 7}) || diagnostic.Source != source {
+		t.Fatalf("invalid text diagnostic for %q: %v", source, err)
+	}
+	_, correction, found := strings.Cut(diagnostic.Message, "write ")
+	if !found || correction != `\`+ch {
+		t.Fatalf("missing correction for %q: %v", ch, diagnostic)
+	}
+	return source[:diagnostic.Span.Start] + correction + source[diagnostic.Span.End:]
+}
