@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -32,6 +33,13 @@ func sourceFiles(t *testing.T) *os.Root {
 	} {
 		if err := root.WriteFile(name, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		for name, mode := range map[string]fs.FileMode{"commonmark.jsonl": 0o664, "gfm.jsonl": 0o640} {
+			if err := root.Chmod(name, mode); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	return root
@@ -85,12 +93,15 @@ func TestSecondRenameFailure(t *testing.T) {
 		t.Fatal("replaced a directory with a file")
 	}
 	checkFile(t, root, "commonmark.jsonl", "old common")
+	checkMode(t, root, "commonmark.jsonl", 0o664)
 	if err := root.Remove("gfm.jsonl"); err != nil {
 		t.Fatal(err)
 	}
 	if err := regenerate(root.Name(), fetchFixture); err != nil {
 		t.Fatal(err)
 	}
+	checkMode(t, root, "commonmark.jsonl", 0o664)
+	checkMode(t, root, "gfm.jsonl", 0o600)
 }
 
 func TestRepeatRegeneration(t *testing.T) {
@@ -98,10 +109,7 @@ func TestRepeatRegeneration(t *testing.T) {
 	if err := regenerate(root.Name(), fetchFixture); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := corpus.Load(root.FS())
-	if err != nil || len(rows) != 2 || rows[0].Markdown != "A" || rows[1].Markdown != "~~B~~\n" {
-		t.Fatalf("regenerated rows = %+v, %v", rows, err)
-	}
+	checkGeneratedRows(t, root)
 	previous := make(map[string]string)
 	for _, name := range []string{"commonmark.jsonl", "gfm.jsonl", "NOTICE"} {
 		data, err := root.ReadFile(name)
@@ -116,6 +124,8 @@ func TestRepeatRegeneration(t *testing.T) {
 	for name, want := range previous {
 		checkFile(t, root, name, want)
 	}
+	checkMode(t, root, "commonmark.jsonl", 0o664)
+	checkMode(t, root, "gfm.jsonl", 0o640)
 }
 
 func failedSecondInput(failure string) fetchInput {
@@ -131,5 +141,27 @@ func failedSecondInput(failure string) fetchInput {
 		default:
 			return []byte("\n" + strings.Repeat("`", 32) + " example table\nx\n.\n<bad>"), nil
 		}
+	}
+}
+
+func checkMode(t *testing.T, root *os.Root, name string, want fs.FileMode) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return
+	}
+	info, err := root.Stat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != want {
+		t.Errorf("%s mode = %04o, want %04o", name, got, want)
+	}
+}
+
+func checkGeneratedRows(t *testing.T, root *os.Root) {
+	t.Helper()
+	rows, err := corpus.Load(root.FS())
+	if err != nil || len(rows) != 2 || rows[0].Markdown != "A" || rows[1].Markdown != "~~B~~\n" {
+		t.Fatalf("regenerated rows = %+v, %v", rows, err)
 	}
 }

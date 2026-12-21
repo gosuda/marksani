@@ -28,7 +28,7 @@ func regenerate(dir string, fetch fetchInput) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, root.Close()) }()
-	if err := root.Mkdir(staging, 0o700); err != nil {
+	if err = root.Mkdir(staging, 0o700); err != nil {
 		return fmt.Errorf("create staging directory: %w", err)
 	}
 	var retain bool
@@ -37,7 +37,7 @@ func regenerate(dir string, fetch fetchInput) (err error) {
 			err = errors.Join(err, root.RemoveAll(staging))
 		}
 	}()
-	if err := stage(root, fetch); err != nil {
+	if err = stage(root, fetch); err != nil {
 		return err
 	}
 	retain, err = publish(root)
@@ -45,9 +45,9 @@ func regenerate(dir string, fetch fetchInput) (err error) {
 }
 
 func stage(root *os.Root, fetch fetchInput) error {
-	notice, err := root.ReadFile("NOTICE")
-	if err != nil {
-		return err
+	notice, readErr := root.ReadFile("NOTICE")
+	if readErr != nil {
+		return readErr
 	}
 	pins := pin.FindAllStringSubmatch(string(notice), -1)
 	if len(pins) != 2 {
@@ -84,20 +84,14 @@ func publish(root *os.Root) (retain bool, err error) {
 		second = "gfm.jsonl"
 		backup = staging + "/commonmark.previous"
 	)
-	old, err := root.ReadFile(first)
-	missing := errors.Is(err, fs.ErrNotExist)
-	if err != nil && !missing {
+	missing, err := prepare(root, first, second, backup)
+	if err != nil {
 		return false, err
 	}
-	if !missing {
-		if err := root.WriteFile(backup, old, 0o600); err != nil {
-			return false, err
-		}
-	}
-	if err := root.Rename(staging+"/"+first, first); err != nil {
+	if err = root.Rename(staging+"/"+first, first); err != nil {
 		return false, err
 	}
-	if err := root.Rename(staging+"/"+second, second); err != nil {
+	if err = root.Rename(staging+"/"+second, second); err != nil {
 		if rollback := restore(root, first, backup, missing); rollback != nil {
 			return true, errors.Join(err, fmt.Errorf("rollback failed, inspect %s: %w", staging, rollback))
 		}
@@ -111,4 +105,39 @@ func restore(root *os.Root, first, backup string, missing bool) error {
 		return root.Remove(first)
 	}
 	return root.Rename(backup, first)
+}
+
+// Set permissions after validation, before either rename. Creating a file
+// with the destination mode alone would still apply the process umask.
+func prepare(root *os.Root, first, second, backup string) (bool, error) {
+	if err := copyPermissions(root, second, staging+"/"+second); err != nil {
+		return false, err
+	}
+	old, err := root.ReadFile(first)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err = root.WriteFile(backup, old, 0o600); err != nil {
+		return false, err
+	}
+	return false, copyPermissions(root, first, staging+"/"+first, backup)
+}
+
+func copyPermissions(root *os.Root, destination string, files ...string) error {
+	info, err := root.Stat(destination)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, name := range files {
+		if err = root.Chmod(name, info.Mode().Perm()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
