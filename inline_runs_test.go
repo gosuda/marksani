@@ -143,6 +143,9 @@ func TestInlineAutolinksAndTagsExposeOnlyLabels(t *testing.T) {
 		src := prefix + test.label + "></i>a"
 		runs := inlineParagraph(t, src)
 		want := marksani.Run{Kind: marksani.Text, Span: marksani.Span{Start: len(prefix), End: len(prefix + test.label)}, Text: test.label, Link: test.target}
+		if test.target != "" {
+			want.LinkStart = len(prefix) - 1
+		}
 		if len(runs) != 3 || runs[0].Text != "a" || runs[1] != want || runs[2].Text != "a" {
 			t.Errorf("unexpected autolink or raw tags in %q: %+v", src, runs)
 		}
