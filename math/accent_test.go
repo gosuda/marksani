@@ -1,0 +1,98 @@
+package math
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/go-text/typesetting/font"
+)
+
+type missingBraceFace struct{ glyphFace }
+
+func (f missingBraceFace) NominalGlyph(r rune) (font.GID, bool) {
+	if r == '⏞' || r == '⏟' {
+		return 0, false
+	}
+	return f.glyphFace.NominalGlyph(r)
+}
+
+func TestStabilityMissingBrace(t *testing.T) {
+	f, err := ParseFont(buildFixture().data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.face = missingBraceFace{f.face}
+	for _, tc := range []struct{ command, script, mark string }{
+		{"overbrace", "^n", "⏞"},
+		{"underbrace", "_n", "⏟"},
+	} {
+		formula := mustParse(t, `\`+tc.command+"{x}"+tc.script)
+		layout, err := f.Layout(formula, Options{Size: em, Text: halfEmText{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(formula.Spoken(), tc.command) {
+			t.Errorf("missing %s in %q", tc.command, formula.Spoken())
+		}
+		if len(layout.Texts) != 1 || layout.Texts[0].Text != tc.mark {
+			t.Fatalf("%s lost its fallback mark, got %+v", tc.command, layout.Texts)
+		}
+		base := inkBox(only(t, layout, "x"), layout.Ascent)
+		label := inkBox(only(t, layout, "n"), layout.Ascent)
+		mark := layout.Texts[0]
+		top, bottom := layout.Ascent+mark.Y-700, layout.Ascent+mark.Y+200
+		if tc.mark == "⏞" {
+			atLeast(t, "gap below overbrace", base[1]-bottom, c(stretchStackGapBelowMin))
+			atLeast(t, "label above overbrace", top-label[3], c(stretchStackGapAboveMin))
+		} else {
+			atLeast(t, "gap above underbrace", top-base[3], c(stretchStackGapAboveMin))
+			atLeast(t, "label below underbrace", label[1]-bottom, c(stretchStackGapBelowMin))
+		}
+	}
+}
+
+func TestStabilitySignedAdvance(t *testing.T) {
+	for _, command := range []string{`\overline`, `\underline`} {
+		for _, base := range []string{"x", `x\hspace{-1em}`, `x\hspace{-0.5em}`, `x\hspace{1em}`, `\hspace{-1em}x`} {
+			source := command + "{" + base + "}"
+			out := render(t, source, false)
+			rule := onlyRule(t, out)
+			glyph := inkBox(only(t, out, "x"), out.Ascent)
+			if rule.Width <= 0 || rule.X > glyph[0] || rule.X+rule.Width < glyph[2] {
+				t.Fatalf("%s has rule %+v that misses glyph %v", source, rule, glyph)
+			}
+			checkBarExport(t, out, rule)
+		}
+		adjacent := render(t, command+`{x\hspace{-1em}}y`, false)
+		near(t, "signed advance", only(t, adjacent, "y").X-only(t, adjacent, "x").X, -500)
+	}
+}
+
+func checkBarExport(t *testing.T, out *Layout, rule Rule) {
+	t.Helper()
+	height := out.Ascent + out.Descent
+	err := out.Paths(func(path []Segment) error {
+		checkPathWidth(t, path, out.Width)
+		box := outlineBounds(path)
+		if box[1] < 0 || box[3] > height {
+			t.Errorf("path %v escapes height %v", box, height)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := exportSVG(t, out)
+	nearBox(t, "SVG view box", [4]float32(svgNumbers(t, doc.ViewBox)), [4]float32{0, 0, out.Width, height})
+	if len(doc.Paths) != 1 {
+		t.Fatalf("SVG has %d rule paths, want one", len(doc.Paths))
+	}
+	top := out.Ascent + rule.Y
+	nearBox(t, "SVG rule", svgBounds(t, doc.Paths[0].D, identity), [4]float32{rule.X, top, rule.X + rule.Width, top + rule.Height})
+	const scale = 0.1
+	img := exportPNG(t, out, scale)
+	assertRulesInked(t, img, out, scale)
+	if got, want := inkedArea(img), expectedInk(out, scale); !within(got, want, 1) {
+		t.Fatalf("PNG ink covers %v, want %v", got, want)
+	}
+}

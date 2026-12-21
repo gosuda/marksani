@@ -351,12 +351,19 @@ func (l *layouter) accentGlyph(entry command, base *box, st style) *box {
 	switch {
 	case !ok:
 		return l.textBox(string(entry.value), st)
-	case entry.form == accentWide:
+	case entry.form == accentWide || entry.form == accentOverBrace || entry.form == accentUnderBrace:
 		return l.stretchHorizontal(glyph, base.width, st)
 	case base.height > l.value(st, flattenedAccentBaseHeight):
 		glyph = substitute(l.font.flattenedAccent, glyph, 0)
 	}
 	return l.glyphBox(glyph, st)
+}
+
+// A signed advance positions the next atom. The bar must still span the
+// visible contents of this one, even if trailing space moves the pen back.
+func (l *layouter) addBar(out, base *box, thickness, y float32) {
+	right := max(base.width, base.inkRight)
+	out.add(l.ruleBox(right-base.inkLeft, thickness), base.inkLeft, y)
 }
 
 func (l *layouter) overline(body []Node, st style) *box {
@@ -365,7 +372,7 @@ func (l *layouter) overline(body []Node, st style) *box {
 	thickness := l.value(st, overbarRuleThickness)
 	out := &box{width: base.width}
 	out.add(base, 0, 0)
-	out.add(l.ruleBox(base.width, thickness), 0, base.height+gap)
+	l.addBar(out, base, thickness, base.height+gap)
 	out.height = base.height + gap + thickness + l.value(st, overbarExtraAscender)
 	return out
 }
@@ -376,18 +383,14 @@ func (l *layouter) underline(body []Node, st style) *box {
 	thickness := l.value(st, underbarRuleThickness)
 	out := &box{width: base.width}
 	out.add(base, 0, 0)
-	out.add(l.ruleBox(base.width, thickness), 0, -(base.depth + gap + thickness))
+	l.addBar(out, base, thickness, -(base.depth + gap + thickness))
 	out.depth = base.depth + gap + thickness + l.value(st, underbarExtraDescender)
 	return out
 }
 
 func (l *layouter) brace(body []Node, entry command, st style) *box {
 	base := l.row(body, st)
-	glyph, ok := l.font.lookup(entry.value)
-	if !ok {
-		return base
-	}
-	mark := l.stretchHorizontal(glyph, base.width, st)
+	mark := l.accentGlyph(entry, base, st)
 	width := max(base.width, mark.width)
 	out := &box{width: width}
 	out.add(base, (width-base.width)/2, 0)

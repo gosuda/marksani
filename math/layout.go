@@ -68,18 +68,19 @@ const (
 )
 
 type box struct {
-	kind          boxKind
-	width         float32
-	height, depth float32
-	italic        float32
-	accentX       float32
-	hasAccentX    bool
-	inkCenter     float32
-	glyph         uint32
-	size          float32
-	text          string
-	kids          []placed
-	span          Span
+	kind              boxKind
+	width             float32
+	height, depth     float32
+	italic            float32
+	accentX           float32
+	hasAccentX        bool
+	inkCenter         float32
+	inkLeft, inkRight float32
+	glyph             uint32
+	size              float32
+	text              string
+	kids              []placed
+	span              Span
 }
 
 type placed struct {
@@ -91,6 +92,8 @@ func (b *box) add(child *box, x, y float32) {
 	b.kids = append(b.kids, placed{x: x, y: y, box: child})
 	b.height = max(b.height, child.height+y)
 	b.depth = max(b.depth, child.depth-y)
+	b.inkLeft = min(b.inkLeft, x+child.inkLeft)
+	b.inkRight = max(b.inkRight, x+child.inkRight)
 }
 
 type style struct {
@@ -156,8 +159,6 @@ func (f *Font) Layout(formula *Formula, opts Options) (*Layout, error) {
 	if !(opts.Size > 0 && opts.Size <= 1<<20) {
 		return nil, errors.New("math layout needs a positive size at most 1048576")
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	l := &layouter{font: f, t: f.table, size: opts.Size, text: opts.Text}
 	st := style{level: levelText}
 	if opts.Display {
@@ -172,7 +173,7 @@ func (f *Font) Layout(formula *Formula, opts Options) (*Layout, error) {
 	}
 	out := &Layout{Width: root.width, Ascent: root.height, Descent: root.depth, font: f, text: opts.Text, formula: formula}
 	out.emit(root, 0, 0)
-	out.contain()
+	out.contain(root)
 	slices.SortStableFunc(out.regions, func(a, b region) int { return cmp.Compare(a.span.Start, b.span.Start) })
 	return out, nil
 }
@@ -203,17 +204,8 @@ func (l *Layout) emit(b *box, x, y float32) {
 	}
 }
 
-func (l *Layout) contain() {
-	lo, hi := float32(0), l.Width
-	for _, g := range l.Glyphs {
-		metrics := l.font.metrics(g.ID)
-		scale := g.Size / l.font.upem
-		lo = min(lo, g.X, g.X+metrics.inkLeft*scale)
-		hi = max(hi, g.X, g.X+metrics.inkRight*scale)
-	}
-	for _, r := range l.Rules {
-		lo, hi = min(lo, r.X), max(hi, r.X+r.Width)
-	}
+func (l *Layout) contain(root *box) {
+	lo, hi := root.inkLeft, max(root.inkRight, l.Width)
 	var path []Segment
 	for _, run := range l.Texts {
 		lo, hi = min(lo, run.X), max(hi, run.X)
@@ -290,6 +282,8 @@ func (l *layouter) glyphBox(glyph uint32, st style) *box {
 		depth:     metrics.descent * at.scale,
 		italic:    l.t.pixels(l.t.italicCorrection(glyph), at),
 		inkCenter: (metrics.inkLeft + metrics.inkRight) / 2 * at.scale,
+		inkLeft:   min(0, metrics.inkLeft*at.scale),
+		inkRight:  max(0, metrics.inkRight*at.scale),
 	}
 	if attachment, ok := l.t.topAccentAttachment(glyph); ok {
 		b.accentX, b.hasAccentX = l.t.pixels(attachment, at), true
@@ -308,12 +302,12 @@ func (l *layouter) textBox(text string, st style) *box {
 	l.items++
 	size := l.em(st)
 	metrics := l.text.MeasureText(text, size)
-	return &box{kind: boxText, text: text, size: size, width: metrics.Width, height: metrics.Ascent, depth: metrics.Descent, inkCenter: metrics.Width / 2}
+	return &box{kind: boxText, text: text, size: size, width: metrics.Width, height: metrics.Ascent, depth: metrics.Descent, inkCenter: metrics.Width / 2, inkRight: metrics.Width}
 }
 
 func (l *layouter) ruleBox(width, thickness float32) *box {
 	l.items++
-	return &box{kind: boxRule, width: width, height: thickness}
+	return &box{kind: boxRule, width: width, height: thickness, inkLeft: min(0, width), inkRight: max(0, width)}
 }
 
 func (l *layouter) runeBox(r rune, st style) *box {

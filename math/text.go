@@ -53,6 +53,8 @@ type TextMetrics struct {
 	Width, Ascent, Descent float32
 }
 
+// TextFace methods may read paths from another layout on the same Font.
+// Implementations shared by concurrent callers must synchronize their own state.
 type TextFace interface {
 	MeasureText(text string, size float32) TextMetrics
 	AppendOutline(path []Segment, text string, size float32) []Segment

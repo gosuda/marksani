@@ -18,6 +18,7 @@ type glyphFace interface {
 }
 
 type Font struct {
+	// Only the face has mutable caches. Never hold mu during TextFace calls.
 	mu              sync.Mutex
 	face            glyphFace
 	upem            float32
@@ -62,11 +63,15 @@ type glyphMetrics struct {
 }
 
 func (f *Font) lookup(r rune) (uint32, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	glyph, ok := f.face.NominalGlyph(r)
 	return uint32(glyph), ok && glyph != 0
 }
 
 func (f *Font) metrics(glyph uint32) glyphMetrics {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	extents, ok := f.face.GlyphExtents(font.GID(glyph))
 	metrics := glyphMetrics{advance: f.face.HorizontalAdvance(font.GID(glyph))}
 	if ok {
