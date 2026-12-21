@@ -92,8 +92,17 @@ func (b *box) add(child *box, x, y float32) {
 	b.kids = append(b.kids, placed{x: x, y: y, box: child})
 	b.height = max(b.height, child.height+y)
 	b.depth = max(b.depth, child.depth-y)
-	b.inkLeft = min(b.inkLeft, x+child.inkLeft)
-	b.inkRight = max(b.inkRight, x+child.inkRight)
+	// An empty interval has no ink, even when a space has moved its origin.
+	if child.inkLeft < child.inkRight {
+		b.inkLeft = min(b.inkLeft, x+child.inkLeft)
+		b.inkRight = max(b.inkRight, x+child.inkRight)
+	}
+}
+
+// The signed advance places the next atom. Bars and hit regions must also
+// cover ink on either side of that advance.
+func (b *box) coveredWidth() float32 {
+	return max(b.width, b.inkRight) - b.inkLeft
 }
 
 type style struct {
@@ -188,7 +197,7 @@ func (l *Layout) Boxes(visit func(Box) bool) {
 
 func (l *Layout) emit(b *box, x, y float32) {
 	if b.span.End > b.span.Start {
-		l.regions = append(l.regions, region{span: b.span, left: x, top: -(y + b.height), width: b.width, height: b.height + b.depth})
+		l.regions = append(l.regions, region{span: b.span, left: x + b.inkLeft, top: -(y + b.height), width: b.coveredWidth(), height: b.height + b.depth})
 	}
 	switch b.kind {
 	case boxGlyph:

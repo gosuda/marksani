@@ -359,11 +359,8 @@ func (l *layouter) accentGlyph(entry command, base *box, st style) *box {
 	return l.glyphBox(glyph, st)
 }
 
-// A signed advance positions the next atom. The bar must still span the
-// visible contents of this one, even if trailing space moves the pen back.
 func (l *layouter) addBar(out, base *box, thickness, y float32) {
-	right := max(base.width, base.inkRight)
-	out.add(l.ruleBox(right-base.inkLeft, thickness), base.inkLeft, y)
+	out.add(l.ruleBox(base.coveredWidth(), thickness), base.inkLeft, y)
 }
 
 func (l *layouter) overline(body []Node, st style) *box {

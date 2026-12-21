@@ -96,3 +96,57 @@ func checkBarExport(t *testing.T, out *Layout, rule Rule) {
 		t.Fatalf("PNG ink covers %v, want %v", got, want)
 	}
 }
+
+func TestBarIgnoresCanceledSpace(t *testing.T) {
+	for _, command := range []string{`\overline`, `\underline`} {
+		for _, tc := range []struct {
+			spaces string
+			want   float32
+		}{
+			{`\hspace{1em}\hspace{-1em}`, 500},
+			{`\hspace{-1em}\hspace{1em}`, 500},
+			{`\hspace{1em}{\hspace{-1em}}`, 500},
+			{`\hspace{1em}\hspace{-0.5em}`, 1000},
+		} {
+			src := command + "{x" + tc.spaces + "}y"
+			out := render(t, src, false)
+			rule := onlyRule(t, out)
+			near(t, src+" bar start", rule.X, only(t, out, "x").X)
+			near(t, src+" bar width", rule.Width, tc.want)
+			near(t, src+" next atom", only(t, out, "y").X, rule.X+tc.want)
+		}
+	}
+}
+
+func TestBarOverhangIsSelectable(t *testing.T) {
+	for _, command := range []string{`\overline`, `\underline`} {
+		for _, tc := range []struct {
+			body    string
+			advance float32
+		}{
+			{`{\widehat{x}}`, 500},
+			{`{x\hspace{-1em}}`, -500},
+		} {
+			source := command + tc.body
+			out, nodes := expressionOf(t, source+"y")
+			rule := onlyRule(t, out)
+			near(t, source+" advance", only(t, out, "y").X-only(t, out, "x").X, tc.advance)
+			var accent Box
+			out.Boxes(func(b Box) bool {
+				if b.Span == (Span{Start: 0, End: len(source)}) {
+					accent = b
+					return false
+				}
+				return true
+			})
+			near(t, source+" selection start", accent.X, rule.X)
+			near(t, source+" selection end", accent.X+accent.Width, rule.X+rule.Width)
+			node := nodes[childrenOf(nodes, 0)[0]]
+			top := out.Ascent + rule.Y
+			bar := pixelArea(rule.X, top, rule.X+rule.Width, top+rule.Height)
+			if node.Role != "accent" || node.Source != source || !bar.In(node.Bounds) {
+				t.Errorf("rule %v falls outside accent %+v", bar, node)
+			}
+		}
+	}
+}
