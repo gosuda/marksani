@@ -132,7 +132,7 @@ func scanProse(matches []Match, source string, pos, end int) []Match {
 			continue
 		}
 		m, next, keep := scanFormula(source, pos, d)
-		if keep && !(beforeCode && m.Open) {
+		if keep && (!beforeCode || !m.Open) {
 			matches = append(matches, m)
 		}
 		pos = next
