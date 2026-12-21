@@ -1,11 +1,40 @@
 package termmath_test
 
 import (
+	"errors"
 	"image"
 	"testing"
 
 	tm "github.com/gosuda/marksani/termmath"
 )
+
+func TestCapabilityCopies(t *testing.T) {
+	text := tm.Detect(env, tm.Responses{Scrolling: true})
+	rejectProtocol(t, tm.Capability{})
+	rejectProtocol(t, text)
+	for _, reply := range []tm.Responses{kitty, inline, sixel} {
+		original := tm.Detect(env, reply)
+		edited := text
+		edited.Protocol = original.Protocol
+		rejectProtocol(t, edited)
+		copyOfOriginal := original
+		original.Protocol = tm.Unicode
+		rejectProtocol(t, original)
+		got, err := copyOfOriginal.Encode(image.NewRGBA(image.Rect(0, 0, 2, 2)), image.Pt(1, 1), 42)
+		if err != nil || got.Graphics == "" || len(got.Rows) != 1 {
+			t.Errorf("copy of %s capability gave %d bytes, %d rows, %v", copyOfOriginal.Protocol, len(got.Graphics), len(got.Rows), err)
+		}
+	}
+	rejectProtocol(t, text)
+}
+
+func rejectProtocol(t *testing.T, c tm.Capability) {
+	t.Helper()
+	got, err := c.Encode(image.NewRGBA(image.Rect(0, 0, 2, 2)), image.Pt(1, 1), 42)
+	if !errors.Is(err, tm.ErrUnsupported) || got.Graphics != "" || len(got.Rows) != 0 {
+		t.Errorf("unsupported protocol %q gave %d bytes, %d rows, %v", c.Protocol, len(got.Graphics), len(got.Rows), err)
+	}
+}
 
 var (
 	env    = tm.Environment{Term: "xterm", Program: "iTerm.app", Foreground: true, Cell: image.Pt(8, 16)}

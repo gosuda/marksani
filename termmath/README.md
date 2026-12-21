@@ -4,11 +4,15 @@ Pass the original source and a view of the parsed formula to `Linearize`. Pass n
 
 The math adapter implements `Expression.Parts` on a view of each immutable node. Return a kind, value and ordered child views. Use `atom` for one identifier, number or operator, `symbol` for a TeX command name, `row` for a sequence and `group` for visible parentheses. Use `fraction` with numerator then denominator, `root` with radicand alone or index then radicand, and `sub` or `sup` with base then script. Nest opposite scripts for a shared base. Pass unsupported kinds such as `matrix` through without flattening. Keep operator precedence in the tree. Do not parse TeX again.
 
-`Exact` uses literal atoms or corresponding glyphs, including Unicode arrows. `Approximate` includes slash fractions, indexed roots and scripts that need explicit ASCII grouping. Represent division with a `fraction` node. A literal slash in an atom has ambiguous scope, so the reader refuses it. It also refuses invalid UTF-8, controls, format characters (including bidirectional overrides), line separators and paragraph separators. Refusal returns the original source with `Cannot`.
+Nesting a `row` only joins sequences. The adapter must emit a `group` wherever parentheses carry meaning, as in `(a+b)×c` or `(x²)³`. The reader groups compound script bases and fraction operands. In indexed roots it groups comma-bearing sequences so that `root((x,a),b)` and `root(x,(a,b))` remain distinct. See the [external adapter test](adapter_test.go) for a working subset that reads parsed formulas.
+
+`Exact` preserves mathematical meaning. Both `\iff` and `\Leftrightarrow` read as ⇔ with this grade, even though the math font can draw a longer arrow for `\iff`. `Approximate` includes slash fractions, indexed roots and scripts that need explicit ASCII grouping. Represent division with a `fraction` node. A literal slash in an atom has ambiguous scope, so the reader refuses it. It also refuses invalid UTF-8, controls, format characters (including bidirectional overrides), line separators and paragraph separators. Refusal returns the original source with `Cannot`.
 
 The reader accepts up to 32 levels including the root. Each node costs one unit plus its value length in bytes against a shared limit of 4096. Kind names can contain at most 16 bytes. The reader refuses an entire expression if any child is unsupported or exceeds a limit.
 
 ## Evidence for image placement
+
+Read `Capability.Protocol` to select the output path. Value copies retain the same evidence. If the field differs from the protocol selected by `Detect`, `Encode` returns an empty placement and `ErrUnsupported`. Run `Detect` again when the terminal changes.
 
 The caller owns terminal queries, timeouts and matching replies to pending requests. `Detect` does no I/O. Supply the foreground status, outer terminal program, pixel dimensions of one cell and end-to-end scrolling evidence for the selected protocol. Leave unproved flags false. A terminal name alone never enables images.
 

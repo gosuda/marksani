@@ -45,7 +45,7 @@ func (c Capability) footprint(size, available image.Point) (image.Point, error) 
 }
 
 func (c Capability) Encode(src *image.RGBA, available image.Point, id uint32) (Placement, error) {
-	if src == nil || c.cell == (image.Point{}) {
+	if src == nil || c.detected == Unicode || c.Protocol != c.detected {
 		return Placement{}, ErrUnsupported
 	}
 	cells, err := c.footprint(src.Rect.Size(), available)

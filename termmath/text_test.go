@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/clipperhouse/displaywidth"
 	tm "github.com/gosuda/marksani/termmath"
 )
 
@@ -56,6 +57,54 @@ func TestOperatorSpacing(t *testing.T) {
 	} {
 		if got := tm.Linearize("raw", tc.tree); got.Text != tc.want || got.Verdict != tm.Exact {
 			t.Errorf("%v want %s %v", got, tc.want, tm.Exact)
+		}
+	}
+}
+
+func TestOperandBoundaries(t *testing.T) {
+	a, b, c, x := atom("a"), atom("b"), atom("c"), atom("x")
+	sum := node("row", a, atom("+"), b)
+	product := node("row", b, atom("×"), c)
+	pair := node("row", x, atom(","), a)
+	for _, tc := range []struct {
+		tree    tm.Expression
+		want    string
+		verdict tm.Verdict
+	}{
+		{node("row", node("group", sum), atom("×"), c), "(a+b)×c", tm.Exact},
+		{node("row", a, atom("+"), product), "a+b×c", tm.Exact},
+		{node("sup", node("group", node("group", sum)), atom("2")), "((a+b))²", tm.Exact},
+		{node("root", pair, b), "root((x,a),b)", tm.Approximate},
+		{node("root", x, node("row", a, atom(","), b)), "root(x,(a,b))", tm.Approximate},
+		{node("root", node("group", pair), b), "root((x,a),b)", tm.Approximate},
+		{node("root", x, node("fraction", sum, c)), "root(x,(a+b)/c)", tm.Approximate},
+	} {
+		if got := tm.Linearize("raw", tc.tree); got.Text != tc.want || got.Verdict != tc.verdict {
+			t.Errorf("%v want %s %v", got, tc.want, tc.verdict)
+		}
+	}
+}
+
+func TestStabilityAmbiguousWidth(t *testing.T) {
+	saved := displaywidth.DefaultOptions
+	t.Cleanup(func() { displaywidth.DefaultOptions = saved })
+	for _, wide := range []bool{false, true} {
+		displaywidth.DefaultOptions.EastAsianWidth = wide
+		for _, tc := range []struct {
+			tree tm.Expression
+			want tm.Reading
+		}{
+			{nil, tm.Reading{Text: "α", Cells: 1, Verdict: tm.Exact}},
+			{expr{"symbol", "alpha", nil}, tm.Reading{Text: "α", Cells: 1, Verdict: tm.Exact}},
+			{node("matrix", atom("x")), tm.Reading{Text: "α", Cells: 1, Verdict: tm.Cannot}},
+			{nil, tm.Reading{Text: "e\u0301💻Ａ", Cells: 5, Verdict: tm.Exact}},
+		} {
+			if got := tm.Linearize(tc.want.Text, tc.tree); got != tc.want {
+				t.Errorf("EastAsianWidth=%t, %v gave %+v, want %+v", wide, tc.tree, got, tc.want)
+			}
+		}
+		if displaywidth.DefaultOptions.EastAsianWidth != wide {
+			t.Fatal("Linearize changed the host width policy")
 		}
 	}
 }

@@ -30,7 +30,9 @@ type Responses struct {
 	SixelRegisters               int
 }
 type Capability struct {
+	// Protocol reports the detected protocol. Changing it invalidates Encode.
 	Protocol        Protocol
+	detected        Protocol
 	cell            image.Point
 	tmux, multipart bool
 	tmuxFrameBytes  int
@@ -44,7 +46,12 @@ func Detect(env Environment, replies Responses) Capability {
 	if !transport(env) {
 		return Capability{}
 	}
-	return Capability{choose(env, replies), env.Cell, env.Tmux, replies.Multipart, env.TmuxFrameBytes, replies.SixelRaster}
+	protocol := choose(env, replies)
+	return Capability{
+		Protocol: protocol, detected: protocol, cell: env.Cell,
+		tmux: env.Tmux, multipart: replies.Multipart,
+		tmuxFrameBytes: env.TmuxFrameBytes, sixelRaster: replies.SixelRaster,
+	}
 }
 
 func transport(env Environment) bool {
