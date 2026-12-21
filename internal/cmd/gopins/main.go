@@ -44,7 +44,7 @@ func latest(index io.Reader) (string, error) {
 		}
 	}
 	if newest == "" {
-		return "", errors.New("Go download index has no stable patch release")
+		return "", errors.New("no stable patch release in Go download index")
 	}
 	return newest, nil
 }
