@@ -52,7 +52,7 @@ func (r region) html() string {
 	}
 	if doc != nil {
 		var buf strings.Builder
-		if fragmentRenderer.Render(&buf, src, doc) == nil {
+		if prepareImageLabels(src, doc) == nil && fragmentRenderer.Render(&buf, src, doc) == nil {
 			return buf.String()
 		}
 	}
@@ -70,9 +70,10 @@ func parseFragment(src []byte) ast.Node {
 	pc := &fragmentContext{Context: parser.NewContext()}
 	doc := fragmentParser.Parse(src, parser.WithContext(pc))
 	depth := 0
-	err := ast.Walk(doc, func(_ ast.Node, entering bool) (ast.WalkStatus, error) {
+	err := ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if entering {
 			depth++
+			retainTerminalBytes(src, node)
 		} else {
 			depth--
 		}
@@ -137,6 +138,9 @@ func (tableGuard) Transform(p *ast.Paragraph, reader text.Reader, context parser
 	cells := 0
 	for i := 1; i < len(lines); i++ {
 		if columns := delimiterColumns(lines[i].Bytes(reader.Source())); columns > 0 {
+			if headerTooWide(lines[i-1].Bytes(reader.Source()), columns) {
+				return
+			}
 			cells = columns * (len(lines) - i)
 			break
 		}
