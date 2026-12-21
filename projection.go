@@ -15,7 +15,7 @@ type projection struct {
 
 func (r region) appendBlocks(dst []Block) []Block {
 	src, root := r.parse()
-	if len(src) == 0 {
+	if len(r.raw) == 0 {
 		return dst
 	}
 	if root == nil {
@@ -38,6 +38,12 @@ func originalOffsets(raw []byte, length int) []int {
 	offsets := make([]int, 0, length+1)
 	invalid := false
 	for pos := 0; pos < len(raw); {
+		if raw[pos] == '\r' && pos+1 < len(raw) && raw[pos+1] == '\n' {
+			offsets = append(offsets, pos)
+			pos += 2
+			invalid = false
+			continue
+		}
 		r, width := utf8.DecodeRune(raw[pos:])
 		broken := r == utf8.RuneError && width == 1
 		if !broken {

@@ -55,9 +55,10 @@ type input struct {
 }
 
 type region struct {
-	raw     []byte
-	base    int
-	literal bool
+	raw              []byte
+	base             int
+	literal          bool
+	continuesInvalid bool
 }
 
 type seal func(region)
@@ -83,6 +84,10 @@ func (s *input) finish(emit seal) {
 
 func (s *input) scan(from int, emit seal) {
 	for i := from; i < len(s.source); i++ {
+		// A final CR stays provisional until a following byte rules out CRLF.
+		if i > 0 && s.source[i-1] == '\r' && s.source[i] != '\n' {
+			s.endLine(i, emit)
+		}
 		if i-s.start == window {
 			s.spill(i, emit)
 		}
@@ -94,7 +99,7 @@ func (s *input) scan(from int, emit seal) {
 
 func (s *input) endLine(end int, emit seal) {
 	line := bytes.TrimSuffix(s.source[s.line:end-1], []byte{'\r'})
-	if len(line) == 0 {
+	if len(bytes.TrimLeft(line, " \t")) == 0 {
 		if s.literal || !s.hold {
 			s.flush(end, emit)
 			s.literal = false
@@ -107,7 +112,7 @@ func (s *input) endLine(end int, emit seal) {
 }
 
 func mayContinue(line []byte) bool {
-	if bytes.ContainsAny(line, "[<\r") {
+	if bytes.IndexByte(line, '[') >= 0 || possibleTag(line) {
 		return true
 	}
 	switch line[0] {
@@ -119,6 +124,19 @@ func mayContinue(line []byte) bool {
 		return fenceStart(line)
 	}
 	return orderedItem(line)
+}
+
+func possibleTag(line []byte) bool {
+	for {
+		pos := bytes.IndexByte(line, '<')
+		if pos < 0 {
+			return false
+		}
+		line = line[pos+1:]
+		if len(line) == 0 || line[0] != ' ' && line[0] != '\t' {
+			return true
+		}
+	}
 }
 
 func fenceStart(line []byte) bool {
@@ -139,6 +157,10 @@ func orderedItem(line []byte) bool {
 
 func (s *input) spill(end int, emit seal) {
 	s.literal = true
+	if s.source[end-1] == '\r' && s.source[end] == '\n' {
+		s.flush(end-1, emit)
+		return
+	}
 	start := end
 	for start > end-utf8.UTFMax+1 && !utf8.RuneStart(s.source[start]) {
 		start--
@@ -150,7 +172,14 @@ func (s *input) spill(end int, emit seal) {
 }
 
 func (s *input) pending(end int) region {
-	return region{raw: s.source[s.start:end], base: s.start, literal: s.literal}
+	part := region{raw: s.source[s.start:end], base: s.start, literal: s.literal}
+	// A literal cut never splits a valid scalar. Look back at most UTFMax
+	// bytes to tell whether the preceding piece already emitted U+FFFD.
+	if s.literal && s.start > 0 {
+		r, size := utf8.DecodeLastRune(s.source[:s.start])
+		part.continuesInvalid = r == utf8.RuneError && size == 1
+	}
+	return part
 }
 
 func (s *input) flush(end int, emit seal) {
