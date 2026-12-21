@@ -48,7 +48,7 @@ func TestSealedDiagrams(t *testing.T) {
 			}
 			saved := bytes.Clone(first.SVG)
 			t.Run("overlap", func(t *testing.T) {
-				for _, label := range []string{"left", "right"} {
+				for _, label := range []string{"sourceA", "sourceB"} {
 					t.Run(label, func(t *testing.T) {
 						t.Parallel()
 						next := fence
