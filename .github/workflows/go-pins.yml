@@ -1,0 +1,90 @@
+name: Propose Go updates
+
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: go-pins
+  cancel-in-progress: false
+
+jobs:
+  propose:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: depot-ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          check-latest: true
+          cache: false
+      - name: Compare all pins with stable Go releases
+        id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          modules=(go.mod diagram/d2/go.mod diagram/mermaid/go.mod)
+          pins=()
+          for module in "${modules[@]}"; do
+            pin=$(awk '$1 == "go" {sub(/\r$/, "", $2); print $2}' "$module")
+            pins+=("$pin")
+          done
+          curl -fsSL --retry 2 --max-time 30 'https://go.dev/dl/?mode=json' > "$RUNNER_TEMP/go-releases.json"
+          target=$(go run ./internal/cmd/gopins "${pins[@]}" < "$RUNNER_TEMP/go-releases.json")
+          if [[ -z "$target" ]]; then
+            echo "All modules use the current stable Go release."
+            exit 0
+          fi
+          if [[ "$target" != "$(go env GOVERSION)" ]]; then
+            echo "::error::The installed toolchain differs from $target. Retry after the releases agree."
+            exit 1
+          fi
+          for module in "${modules[@]}"; do
+            go mod edit -go="${target#go}" "$module"
+          done
+          git add -- "${modules[@]}"
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+      - name: Open one review per release
+        if: steps.plan.outputs.target != ''
+        shell: bash
+        env:
+          TARGET: ${{ steps.plan.outputs.target }}
+          BASE: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          branch="maintenance/$TARGET"
+          count=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=all \
+            -f head="$GITHUB_REPOSITORY_OWNER:$branch" -f base="$BASE" --jq 'length')
+          if [[ "$count" != 0 ]]; then
+            echo "A pull request for $TARGET already exists."
+            exit 0
+          fi
+          gh auth setup-git
+          remote=$(git ls-remote --heads origin "refs/heads/$branch")
+          if [[ -n "$remote" ]]; then
+            # A previous run may have pushed the branch before PR creation failed.
+            git fetch --no-tags --depth=1 origin "refs/heads/$branch"
+            if ! git diff --cached --quiet FETCH_HEAD; then
+              echo "::error::The existing $branch branch differs from the planned update. Review it manually."
+              exit 1
+            fi
+          else
+            git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "Update all Go pins to ${TARGET#go}"
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+          gh pr create --base "$BASE" --head "$branch" --title "Update all Go pins to ${TARGET#go}" \
+            --body "Align the root, D2 and Mermaid modules with $TARGET from https://go.dev/dl/. Approve the Check workflow runs and require all three Depot jobs, including both Linux adapter tests, before merging."
