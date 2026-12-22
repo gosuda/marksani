@@ -152,15 +152,7 @@ func (p projection) inlineCode(n *ast.CodeSpan) (string, text.Index) {
 	}
 	indices := v.Indices()
 	source := text.NewIndex(indices[0].Start, indices[len(indices)-1].Stop)
-	if !bytes.Contains(p.src[source.Start:source.Stop], []byte("\r\n")) {
-		return v.Value(p.src), source
-	}
-	s := strings.ReplaceAll(v.Str(p.src), "\r\n", " ")
-	s = strings.ReplaceAll(s, "\n", " ")
-	if strings.HasPrefix(s, " ") && strings.HasSuffix(s, " ") && strings.Trim(s, " ") != "" {
-		s = s[1 : len(s)-1]
-	}
-	return s, source
+	return v.Value(p.src), source
 }
 
 func (p projection) writeAlt(alt *strings.Builder, parent ast.Node, end int) int {

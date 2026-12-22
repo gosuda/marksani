@@ -110,11 +110,11 @@ A fence can look closed at the end of a chunk. If the next chunk adds text on th
 
 ## Markdown and limits
 
-Ordinary paragraphs and headings can become stable after an empty line. A later line can change the meaning of a list, a reference link, or a code block. Marksani conservatively keeps those regions in the preview until the end of input or the size limit. An unfinished delimiter never adds characters to the source.
+The renderer accepts LF, CRLF and bare CR. Ranges refer to the original bytes, including both bytes of CRLF. A trailing CR can still pair with the next byte. Ordinary paragraphs and headings can become stable after a blank line, including a line of only spaces or tabs. A comparison such as `x < y` permits a commit at that boundary. A later line can change the meaning of a list, a reference link, or a code block. Marksani conservatively keeps those regions in the preview until the end of input or the size limit. An unfinished delimiter never adds characters to the source.
 
 The parser receives at most 32 KiB at once. If a pending region exceeds this limit, HTML uses escaped literal text in bounded pieces through the next empty line, while the structured reader uses literal blocks. Markdown resumes after that line. References do not cross a literal fallback. The limit applies to pending text, not the whole document.
 
-Within a region the renderer limits the syntax tree to 128 levels, estimates at most 16,384 table cells, and allows 256 KiB of resolved reference destinations and titles. A region that exceeds these limits renders as escaped source in HTML and as a literal block in the structured reader. Invalid UTF-8 becomes replacement characters for display only.
+Within a region the renderer limits the syntax tree to 128 levels, estimates at most 16,384 table cells, and allows 256 KiB of resolved reference destinations and titles. A region that exceeds these limits renders as escaped source in HTML and as a literal block in the structured reader. Each contiguous run of invalid UTF-8 becomes one replacement character for display, even across literal pieces. A continuation piece can cover original bytes without adding visible text.
 
 `Write` scans new bytes. `Snapshot` renders the pending region on demand. Request snapshots at your display refresh rate rather than after every byte. The HTML stream retains the source and committed HTML. The block stream retains the source and undelivered seals. Limit total input in your application if you need a hard memory budget.
 

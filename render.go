@@ -36,13 +36,31 @@ var (
 
 func (r region) parse() ([]byte, ast.Node) {
 	src := r.raw
+	if r.continuesInvalid {
+		src = skipInvalid(src)
+	}
 	if !utf8.Valid(src) {
 		src = bytes.ToValidUTF8(src, []byte("\ufffd"))
+	}
+	if bytes.IndexByte(src, '\r') >= 0 {
+		src = bytes.ReplaceAll(src, []byte("\r\n"), []byte("\n"))
+		src = bytes.ReplaceAll(src, []byte("\r"), []byte("\n"))
 	}
 	if len(src) == 0 || r.literal || len(src) > window {
 		return src, nil
 	}
 	return src, parseFragment(src)
+}
+
+func skipInvalid(src []byte) []byte {
+	for len(src) > 0 {
+		r, width := utf8.DecodeRune(src)
+		if r != utf8.RuneError || width > 1 {
+			break
+		}
+		src = src[1:]
+	}
+	return src
 }
 
 func (r region) html() string {
@@ -56,7 +74,13 @@ func (r region) html() string {
 			return buf.String()
 		}
 	}
-	return "<pre>" + html.EscapeString(string(src)) + "</pre>\n"
+	// HTML consumes a newline immediately after the pre start tag.
+	prefix := "<pre>"
+	if src[0] == '\n' {
+		prefix += "<span></span>"
+	}
+	value := strings.ReplaceAll(string(src), "\x00", "\ufffd")
+	return prefix + html.EscapeString(value) + "</pre>\n"
 }
 
 func parseFragment(src []byte) ast.Node {

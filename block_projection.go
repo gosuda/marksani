@@ -226,7 +226,7 @@ func (p projection) codeRuns(lines []text.Segment) []Run {
 			lines = lines[1:]
 		}
 		start := seg.Start
-		if seg.Padding > 0 || start > 0 && bytes.HasPrefix(p.src[start-1:], []byte("\r\n")) {
+		if seg.Padding > 0 {
 			start--
 		}
 		runs = append(runs, Run{Kind: Text, Span: p.span(start, seg.Stop), Text: displayText(seg.Str(p.src))})
