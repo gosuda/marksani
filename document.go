@@ -84,6 +84,8 @@ type Run struct {
 	Link     string
 	Title    string
 	ImageURL string
+	// LinkStart is the original byte offset of the opening [ or < when Link is nonempty.
+	LinkStart int
 }
 
 type Patch struct {

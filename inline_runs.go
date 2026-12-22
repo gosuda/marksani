@@ -48,7 +48,7 @@ func (b *inlineBuilder) children(parent ast.Node, run Run) {
 	case *extast.Strikethrough:
 		run.Style |= Strike
 	case *ast.Link:
-		run.Link = inlineTarget(n.Destination.Value(b.src))
+		run = b.link(run, n.Destination.Value(b.src), n.Pos())
 		run.Title = displayText(n.Title.Value(b.src))
 	}
 	for child := parent.FirstChild(); child != nil; child = child.NextSibling() {
@@ -64,7 +64,7 @@ func (b *inlineBuilder) node(node ast.Node, run Run) {
 		value, source := b.inlineCode(n)
 		b.add(run, InlineCode, value, source)
 	case *ast.AutoLink:
-		run.Link = inlineTarget(n.Destination.Value(b.src))
+		run = b.link(run, n.Destination.Value(b.src), n.Pos())
 		b.add(run, Text, n.Label.Value(b.src), n.Label.Index())
 	case *ast.Image:
 		run.ImageURL = inlineTarget(n.Destination.Value(b.src))
@@ -223,4 +223,12 @@ func inlineTarget(target string) string {
 		return ""
 	}
 	return target
+}
+
+func (b *inlineBuilder) link(run Run, destination string, start int) Run {
+	run.Link = inlineTarget(destination)
+	if run.Link != "" {
+		run.LinkStart = b.span(start, start).Start
+	}
+	return run
 }

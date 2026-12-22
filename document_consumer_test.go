@@ -115,6 +115,7 @@ type glyphPosition struct{ row, column int }
 
 type linkTarget struct {
 	label, url string
+	opening    int
 	selection  marksani.Span
 }
 
@@ -131,8 +132,8 @@ func layoutLinks(blocks []marksani.Block, columns int) map[glyphPosition]*linkTa
 				active = nil
 				return
 			}
-			if active == nil || active.url != run.Link {
-				active = &linkTarget{url: run.Link, selection: run.Span}
+			if active == nil || active.opening != run.LinkStart {
+				active = &linkTarget{url: run.Link, opening: run.LinkStart, selection: run.Span}
 			}
 			active.label += run.Text
 			active.selection.End = run.Span.End
@@ -167,6 +168,43 @@ func TestBlocksKeepLinkSelectionAfterReflow(t *testing.T) {
 			if raw := source[hit.selection.Start:hit.selection.End]; raw != "雪&amp;茶" {
 				t.Fatalf("width %d at %+v: selection copied %q instead of the original label", view.columns, point, raw)
 			}
+		}
+	}
+}
+
+func TestAdjacentLinksRetainDistinctSelections(t *testing.T) {
+	adjacent := marksani.Blocks([]byte("[a](https://a.org)[b](https://a.org)"))
+	grouped := marksani.Blocks([]byte("[**a**b](https://a.org)"))
+	for _, columns := range []int{1, 8} {
+		first, second := glyphPosition{}, glyphPosition{1 / columns, 1 % columns}
+		hits := layoutLinks(adjacent, columns)
+		checkLinkTarget(t, hits[first], "a", marksani.Span{Start: 1, End: 2})
+		checkLinkTarget(t, hits[second], "b", marksani.Span{Start: 19, End: 20})
+		hits = layoutLinks(grouped, columns)
+		checkLinkTarget(t, hits[first], "ab", marksani.Span{Start: 3, End: 7})
+		if hits[first] != hits[second] {
+			t.Errorf("styled label split across targets at width %d", columns)
+		}
+	}
+}
+
+func checkLinkTarget(t *testing.T, hit *linkTarget, label string, selection marksani.Span) {
+	t.Helper()
+	if hit == nil || hit.label != label || hit.selection != selection || hit.url != "https://a.org" {
+		t.Errorf("want %q at %+v, got %+v", label, selection, hit)
+	}
+}
+
+func TestLinkIdentityUsesOriginalOpeningBytes(t *testing.T) {
+	const prefix = "first\n\n\xff "
+	for _, link := range []string{"[a](https://a.org)", "<https://a.org>", "[a][r]\n\n[r]: https://a.org"} {
+		src := prefix + link
+		for cut := 0; cut <= len(src); cut++ {
+			checkBlockSplit(t, []byte(src), cut)
+		}
+		runs := inlineParagraph(t, src)
+		if last := runs[len(runs)-1]; last.LinkStart != len(prefix) || last.Link != "https://a.org" {
+			t.Errorf("%q: expected link at byte %d, got %+v", link, len(prefix), last)
 		}
 	}
 }

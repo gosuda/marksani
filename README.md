@@ -69,6 +69,10 @@ A literal block keeps the first line’s indentation but excludes an enclosing q
 
 Raw HTML tags do not become controls. Marksani never opens a link or fetches an image. Only absolute HTTP and HTTPS destinations can populate `Link` or `ImageURL`. Treat text and targets as data, not HTML, terminal escapes or permission to open a resource.
 
+For a nonempty `Run.Link`, group runs by `Run.LinkStart` within the document. It identifies the original opening bracket or angle bracket by byte offset. Two adjacent links can have the same destination. A single styled label can have several runs separated by markup. Preserve the offset across line wrapping and use the individual `Span` values for selection. See the [hit testing example](document_consumer_test.go).
+
+`LinkStart` adds a field to `Run`. Use keyed fields in `Run` literals. Positional literals need to be updated.
+
 ## Display a stream
 
 ```go
