@@ -218,3 +218,78 @@ func checkFirstTextBox(t *testing.T, out *Layout) {
 		t.Fatalf("first text box: %+v", boxes)
 	}
 }
+
+func TestScanMixedIndent(t *testing.T) {
+	for _, indent := range []string{"\t", " \t", "  \t", "   \t", "    "} {
+		checkOnlyDollarMatch(t, indent+"$x$\r\n\r\n", "$y$", "")
+		checkOnlyDollarMatch(t, "intro\n"+indent, "$x$", "")
+	}
+	checkOnlyDollarMatch(t, "   ", "$x$", "")
+}
+
+func TestScanFormulaStopsBeforeCode(t *testing.T) {
+	for _, before := range []string{
+		"$a `b$` and ",
+		"$a ``b`$`` and ",
+		"$$a `b$$` and ",
+		"\\[a `b\\]` and ",
+		"\\(a `b\\)` and ",
+		"$2+3 `b$` and ",
+		"$a `code` b$ and ",
+	} {
+		checkOnlyDollarMatch(t, before, "$c$", "")
+	}
+	checkOnlyDollarMatch(t, "", "$a `b$", " and plain text")
+	checkOnlyDollarMatch(t, "", "$a \\`b$", "` and plain text")
+	checkOnlyDollarMatch(t, "", "$a$", " `$b$`")
+}
+
+func TestScanAfterInvalidDollar(t *testing.T) {
+	for _, prefix := range []string{"$x$3", "$x$5", "$x$９", "$x$abc"} {
+		want := Match{Span: Span{0, len(prefix)}, Body: Span{1, len(prefix)}, Open: true}
+		if got := Scan(prefix); len(got) != 1 || got[0] != want {
+			t.Errorf("Scan(%q) = %+v, want %+v", prefix, got, want)
+		}
+		checkOnlyDollarMatch(t, prefix+" and ", "$z$", "")
+		checkOnlyDollarMatch(t, prefix+" and `$hidden$` ", "$z$", "")
+		checkOnlyDollarMatch(t, prefix+" then $5 and ", "$2+3$", "")
+		checkOnlyDollarMatch(t, prefix+` and \$ `, `$u\$v$`, "")
+	}
+	checkOnlyDollarMatch(t, "", `$x\$3 + y$`, "")
+}
+
+func TestScanFormulaAfterShellVariable(t *testing.T) {
+	checkOnlyDollarMatch(t, "Set $HOME to ", "$x$", "")
+	checkOnlyDollarMatch(t, "Set $HOME to\t", "$2+3$", ".")
+	checkOnlyDollarMatch(t, "Set $HOME to\u00a0", "$$ x $$", "")
+	checkOnlyDollarMatch(t, "Set $HOME to $5 and ", "$x$", "")
+	checkOnlyDollarMatch(t, `Set $HOME to \$5 and `, `$a\$b$`, "")
+}
+
+func TestScanLineEndings(t *testing.T) {
+	for _, lineEnd := range []string{"\n", "\r", "\r\n"} {
+		before := "```go" + lineEnd + "$x$" + lineEnd + "```" + lineEnd
+		start := len(before)
+		body := start + len("~~~math") + len(lineEnd)
+		src := before + "~~~math" + lineEnd + "a" + lineEnd + "~~~" + lineEnd
+		want := Match{Span: Span{start, len(src)}, Body: Span{body, body + 1 + len(lineEnd)}, Display: true}
+		if got := Scan(src); len(got) != 1 || got[0] != want {
+			t.Errorf("Scan(%q) = %+v, want %+v", src, got, want)
+		}
+		checkOnlyDollarMatch(t, "$2+"+lineEnd+"3$ then ", "$z$", "")
+	}
+}
+
+func TestScanFenceAcrossCRLF(t *testing.T) {
+	const source = "~~~math\r\nx\r\n~~~\r\n"
+	for cut := len("~~~math"); cut <= len(source); cut++ {
+		start := min(cut, len("~~~math\r\n"))
+		want := Match{Span: Span{0, cut}, Body: Span{start, cut}, Display: true, Open: cut < len(source)-2}
+		if !want.Open {
+			want.Body.End = len("~~~math\r\nx\r\n")
+		}
+		if got := Scan(source[:cut]); len(got) != 1 || got[0] != want {
+			t.Errorf("Scan(%q) = %+v, want %+v", source[:cut], got, want)
+		}
+	}
+}

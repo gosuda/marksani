@@ -177,11 +177,7 @@ func (p *parser) skipBlank(at int) int {
 		case ' ', '\t', '\n', '\r':
 			at++
 		case '%':
-			end := strings.IndexByte(p.src[at:], '\n')
-			if end < 0 {
-				return len(p.src)
-			}
-			at += end + 1
+			_, at = nextLine(p.src, at)
 		default:
 			return at
 		}
@@ -927,11 +923,18 @@ func (s *textScan) step() (bool, error) {
 	case '~':
 		s.write('\u00a0')
 	case '$', '%', '&', '#', '^', '_':
-		return false, failure(CodeSyntax, span, "unescaped %c inside text; write \\%c", r, r)
+		return false, textCharacterError(s.src[span.Start], span)
 	default:
 		return false, s.literal(r, span)
 	}
 	return false, nil
+}
+
+func textCharacterError(ch byte, span Span) error {
+	if _, ok := textEscapes[ch]; ok {
+		return failure(CodeSyntax, span, "unescaped %c inside text; write \\%c", ch, ch)
+	}
+	return failure(CodeSyntax, span, "%c is unsupported inside text", ch)
 }
 
 func (s *textScan) openGroup(span Span) error {

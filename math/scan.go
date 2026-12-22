@@ -44,12 +44,16 @@ func Scan(source string) []Match {
 }
 
 func nextLine(source string, pos int) (string, int) {
-	line, _, more := strings.Cut(source[pos:], "\n")
-	end := pos + len(line)
-	if more {
-		end++
+	offset := strings.IndexAny(source[pos:], "\r\n")
+	if offset < 0 {
+		return source[pos:], len(source)
 	}
-	return strings.TrimSuffix(line, "\r"), end
+	end := pos + offset
+	next := end + 1
+	if strings.HasPrefix(source[end:], "\r\n") {
+		next++
+	}
+	return source[pos:end], next
 }
 
 func fenceMarker(line string) (string, string) {
@@ -86,15 +90,39 @@ func fenceEnd(source string, pos int, marker string) (int, int, bool) {
 
 func scanParagraph(matches []Match, source string, pos, end int) []Match {
 	source = source[:end]
-	for strings.HasPrefix(source[pos:], "    ") || strings.HasPrefix(source[pos:], "\t") {
+	for indentedCode(source[pos:]) {
 		_, pos = nextLine(source, pos)
 	}
+	// Both openers and closers must fit in the same stretch of prose.
 	var closers codeSpans
-	for pos < end {
-		if source[pos] == '`' {
-			pos = closers.skip(source, pos)
-			continue
+	for i := pos; i < end; {
+		switch source[i] {
+		case '\\':
+			i += 2
+		case '`':
+			next, matched := closers.skip(source, i)
+			if matched {
+				matches = scanProse(matches, source, pos, i)
+				pos = next
+			}
+			i = next
+		default:
+			i++
 		}
+	}
+	return scanProse(matches, source, pos, end)
+}
+
+func indentedCode(source string) bool {
+	// A tab in the first four columns reaches the first tab stop.
+	trimmed := strings.TrimLeft(source, " ")
+	return len(source)-len(trimmed) >= 4 || strings.HasPrefix(trimmed, "\t")
+}
+
+func scanProse(matches []Match, source string, pos, end int) []Match {
+	beforeCode := end < len(source)
+	source = source[:end]
+	for pos < end {
 		d, ok := opening(source[pos:])
 		if !ok {
 			if source[pos] == '\\' {
@@ -104,7 +132,7 @@ func scanParagraph(matches []Match, source string, pos, end int) []Match {
 			continue
 		}
 		m, next, keep := scanFormula(source, pos, d)
-		if keep {
+		if keep && (!beforeCode || !m.Open) {
 			matches = append(matches, m)
 		}
 		pos = next
@@ -114,7 +142,7 @@ func scanParagraph(matches []Match, source string, pos, end int) []Match {
 
 type codeSpans map[int][]int
 
-func (spans *codeSpans) skip(source string, pos int) int {
+func (spans *codeSpans) skip(source string, pos int) (int, bool) {
 	width := runLength(source[pos:])
 	end := pos + width
 	if *spans == nil {
@@ -124,11 +152,11 @@ func (spans *codeSpans) skip(source string, pos int) int {
 	for i, close := range runs {
 		if close > end {
 			(*spans)[width] = runs[i+1:]
-			return close
+			return close, true
 		}
 	}
 	delete(*spans, width)
-	return end
+	return end, false
 }
 
 func codeClosers(source string, pos int) codeSpans {
@@ -166,7 +194,10 @@ func scanFormula(source string, pos int, d delimiter) (Match, int, bool) {
 	if d.open == "$" && unicode.IsDigit(first) {
 		return scanPriceOrFormula(source, pos)
 	}
-	stop := closing(source, start, d.close)
+	stop, restart := closing(source, start, d.close)
+	if restart {
+		return Match{}, stop, false
+	}
 	m := Match{Span{pos, stop}, Span{start, stop}, d.display, stop == len(source)}
 	if m.Open {
 		return m, stop, true
@@ -203,13 +234,13 @@ func numericProseBoundary(body string) bool {
 }
 
 func nextInlineDollar(source string, start int) int {
-	for i := start; i < len(source) && source[i] != '\n'; i++ {
+	for i := start; i < len(source); i++ {
 		switch source[i] {
 		case '\\':
-			if i+1 < len(source) && source[i+1] != '\n' {
+			if i+1 < len(source) && source[i+1] != '\n' && source[i+1] != '\r' {
 				i++
 			}
-		case '`':
+		case '`', '\r', '\n':
 			return -1
 		case '$':
 			return i
@@ -218,16 +249,25 @@ func nextInlineDollar(source string, start int) int {
 	return -1
 }
 
-func closing(source string, start int, close string) int {
+func closing(source string, start int, close string) (int, bool) {
+	// A dollar after whitespace may open a new formula. For an attached
+	// invalid closer like $x$3, wait for the next unescaped dollar.
+	invalidDollar := false
 	for i := start; i < len(source); i++ {
-		if strings.HasPrefix(source[i:], close) && (close != "$" || currencySafe(source, i)) {
-			return i
+		if strings.HasPrefix(source[i:], close) {
+			if invalidDollar || close != "$" || currencySafe(source, i) {
+				return i, invalidDollar
+			}
+			if _, ok := opening(source[i:]); ok && spaceBefore(source, i) {
+				return i, true
+			}
+			invalidDollar = true
 		}
 		if source[i] == '\\' {
 			i++
 		}
 	}
-	return len(source)
+	return len(source), false
 }
 
 func shellName(body string) bool {
