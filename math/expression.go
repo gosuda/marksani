@@ -312,23 +312,39 @@ func words(parts ...string) string {
 	return label.String()
 }
 
+func emptyPixelArea(left, top, right float32) image.Rectangle {
+	y := int(stdmath.Floor(float64(top)))
+	return image.Rect(int(stdmath.Floor(float64(left))), y, int(stdmath.Ceil(float64(right))), y)
+}
+
 func (s *speaker) bounds(span Span, parent int) image.Rectangle {
 	regions := s.layout.regions
 	first := sort.Search(len(regions), func(i int) bool { return regions[i].span.Start >= span.Start })
 	left, top := float32(stdmath.Inf(1)), float32(stdmath.Inf(1))
 	right, bottom := -left, -top
+	zeroLeft, zeroTop := left, top
+	zeroRight := right
 	for _, r := range regions[first:] {
 		if r.span.Start >= span.End {
 			break
 		}
-		if r.span.End <= span.End && r.height > 0 {
+		if r.span.End > span.End {
+			continue
+		}
+		if r.height > 0 {
 			left, top = min(left, r.left), min(top, r.top)
 			right, bottom = max(right, r.left+r.width), max(bottom, r.top+r.height)
+			continue
 		}
-	}
-	if left > right {
-		return s.nodes[parent].Bounds
+		zeroLeft, zeroTop = min(zeroLeft, r.left), min(zeroTop, r.top)
+		zeroRight = max(zeroRight, r.left+r.width)
 	}
 	ascent := s.layout.Ascent
-	return pixelArea(left, top+ascent, right, bottom+ascent)
+	if left <= right {
+		return pixelArea(left, top+ascent, right, bottom+ascent)
+	}
+	if zeroLeft <= zeroRight {
+		return emptyPixelArea(zeroLeft, zeroTop+ascent, zeroRight)
+	}
+	return s.nodes[parent].Bounds
 }

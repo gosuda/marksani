@@ -103,6 +103,28 @@ func TestExpressionBoundsOfDelimitersAndEmptyCells(t *testing.T) {
 	}
 }
 
+func TestEmptyTextStaysAtItsMappedBoundary(t *testing.T) {
+	out, nodes := expressionOf(t, `x\text{}y`)
+	parts := childrenOf(nodes, 0)
+	if len(parts) != 3 || nodes[parts[1]].Role != "text" {
+		t.Fatalf("x\\text{}y children %v, want identifier, text, identifier", parts)
+	}
+	want := image.Rect(500, int(out.Ascent), 500, int(out.Ascent))
+	if nodes[parts[1]].Bounds != want {
+		t.Errorf("empty text bounds %v, want the zero-area boundary %v", nodes[parts[1]].Bounds, want)
+	}
+}
+
+func TestSpacingOnlyFractionFieldsDoNotCoverNeighbors(t *testing.T) {
+	_, nodes := expressionOf(t, `\frac{\hspace{1em}}{x}`)
+	fraction := childrenOf(nodes, 0)[0]
+	parts := childrenOf(nodes, fraction)
+	numerator, denominator := nodes[parts[0]].Bounds, nodes[parts[1]].Bounds
+	if !numerator.Empty() || numerator.Overlaps(denominator) {
+		t.Errorf("spacing-only numerator bounds %v cover denominator %v", numerator, denominator)
+	}
+}
+
 func TestExpressionSizedDelimitersStayBesideTheirSymbols(t *testing.T) {
 	_, nodes := expressionOf(t, `\bigl(x\bigr)\bigl(y\bigr)`)
 	parts := childrenOf(nodes, 0)

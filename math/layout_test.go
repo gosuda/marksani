@@ -16,6 +16,9 @@ const em = 1000
 type halfEmText struct{}
 
 func (halfEmText) MeasureText(text string, size float32) TextMetrics {
+	if text == "" {
+		return TextMetrics{}
+	}
 	return TextMetrics{Width: float32(utf8.RuneCountInString(text)) * size / 2, Ascent: size * 0.7, Descent: size * 0.2}
 }
 
