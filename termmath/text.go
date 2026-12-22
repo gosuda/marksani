@@ -42,7 +42,7 @@ func Linearize(source string, expression Expression) Reading {
 			text = result.text
 		}
 	}
-	return Reading{text, displaywidth.String(text), r.verdict}
+	return Reading{text, displaywidth.Options{}.String(text), r.verdict}
 }
 
 type fragment struct {
@@ -55,6 +55,13 @@ type fragment struct {
 func (f fragment) grouped() string {
 	if f.compound {
 		return "(" + f.text + ")"
+	}
+	return f.text
+}
+
+func (f fragment) rootArgument() string {
+	if strings.Contains(f.text, ",") {
+		return f.grouped()
 	}
 	return f.text
 }
@@ -107,7 +114,7 @@ func leaf(kind, value string) fragment {
 		return fragment{text: text, startsOperator: operator, endsOperator: operator}
 	case "atom":
 		if utf8.ValidString(value) && strings.IndexFunc(value, unsafeAtom) < 0 {
-			return fragment{text: value, compound: strings.ContainsAny(value, "+-−*=<>±×÷ ")}
+			return fragment{text: value, compound: strings.ContainsAny(value, "+-−*=<>±×÷, ")}
 		}
 	}
 	return fragment{}
@@ -166,7 +173,7 @@ func (r *reader) binary(kind string, a, b fragment) fragment {
 		return fragment{text: a.grouped() + "/" + b.grouped(), compound: true}
 	case "root":
 		r.verdict = Approximate
-		return fragment{text: "root(" + a.text + "," + b.text + ")"}
+		return fragment{text: "root(" + a.rootArgument() + "," + b.rootArgument() + ")"}
 	case "sup":
 		return r.script(a, b, "^", super)
 	case "sub":
@@ -222,6 +229,6 @@ var (
 	symbols = map[string]string{
 		"alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ϵ", "varepsilon": "ε", "zeta": "ζ", "eta": "η", "theta": "θ", "vartheta": "ϑ", "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ", "omicron": "ο", "pi": "π", "varpi": "ϖ", "rho": "ρ", "varrho": "ϱ", "sigma": "σ", "varsigma": "ς", "tau": "τ", "upsilon": "υ", "phi": "ϕ", "varphi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω",
 		"Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ", "Pi": "Π", "Sigma": "Σ", "Upsilon": "Υ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
-		"pm": "±", "mp": "∓", "times": "×", "div": "÷", "cdot": "⋅", "sum": "∑", "prod": "∏", "int": "∫", "oint": "∮", "partial": "∂", "nabla": "∇", "infty": "∞", "to": "→", "rightarrow": "→", "leftarrow": "←", "Rightarrow": "⇒", "leftrightarrow": "↔", "iff": "⇔", "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "ne": "≠", "neq": "≠", "approx": "≈", "equiv": "≡", "in": "∈", "notin": "∉", "subset": "⊂", "subseteq": "⊆", "cup": "∪", "cap": "∩", "forall": "∀", "exists": "∃", "emptyset": "∅", "land": "∧", "lor": "∨", "neg": "¬", "lim": "lim", "sin": "sin", "cos": "cos", "tan": "tan", "log": "log", "ln": "ln",
+		"pm": "±", "mp": "∓", "times": "×", "div": "÷", "cdot": "⋅", "sum": "∑", "prod": "∏", "int": "∫", "oint": "∮", "partial": "∂", "nabla": "∇", "infty": "∞", "to": "→", "rightarrow": "→", "leftarrow": "←", "Rightarrow": "⇒", "leftrightarrow": "↔", "iff": "⇔", "Leftrightarrow": "⇔", "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "ne": "≠", "neq": "≠", "approx": "≈", "equiv": "≡", "in": "∈", "notin": "∉", "subset": "⊂", "subseteq": "⊆", "cup": "∪", "cap": "∩", "forall": "∀", "exists": "∃", "emptyset": "∅", "land": "∧", "lor": "∨", "neg": "¬", "lim": "lim", "sin": "sin", "cos": "cos", "tan": "tan", "log": "log", "ln": "ln",
 	}
 )

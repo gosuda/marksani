@@ -63,7 +63,7 @@ func roundTrip(t *testing.T, src *image.RGBA, e tm.Environment, response tm.Resp
 	wire := unwrap(t, placement.Graphics, protocol)
 	var decoded image.Image
 	if protocol == tm.Sixel {
-		decoded = decodeSixel(t, wire)
+		decoded = decodeSixel(t, wire, src.Rect.Size())
 	} else {
 		decoded = decodePNG(t, wire)
 	}
@@ -74,12 +74,17 @@ func roundTrip(t *testing.T, src *image.RGBA, e tm.Environment, response tm.Resp
 	}
 }
 
-func unwrap(t *testing.T, s string, protocol tm.Protocol) string {
+func unwrapTmux(t *testing.T, s string) string {
+	t.Helper()
 	frame := regexp.MustCompile(`^\x1bPtmux;((?:[^\x1b]|\x1b\x1b)*)\x1b\\$`).FindStringSubmatch(s)
 	if frame == nil {
 		t.Fatal("expected one envelope to prevent a cursor reset mid-image")
 	}
-	raw := strings.ReplaceAll(frame[1], "\x1b\x1b", "\x1b")
+	return strings.ReplaceAll(frame[1], "\x1b\x1b", "\x1b")
+}
+
+func unwrap(t *testing.T, s string, protocol tm.Protocol) string {
+	raw := unwrapTmux(t, s)
 	if protocol == tm.Sixel {
 		return requireSingleSixel(t, raw)
 	}
@@ -143,17 +148,25 @@ func number(t *testing.T, s string) int {
 	return n
 }
 
-func decodeSixel(t *testing.T, s string) image.Image {
-	dst := image.NewRGBA(image.Rect(0, 0, 129, 67))
-	body, ok := strings.CutPrefix(s, "\x1bP0;1;0q\"1;1;129;67")
-	if !ok {
+func sixelBody(t *testing.T, s string, size image.Point) string {
+	t.Helper()
+	prefix := "\x1bP0;1;0q\"1;1;" + strconv.Itoa(size.X) + ";" + strconv.Itoa(size.Y)
+	body, ok := strings.CutPrefix(s, prefix)
+	body, ended := strings.CutSuffix(body, "\x1b\\")
+	if !ok || !ended {
 		t.Fatal("sixel framing")
 	}
+	return body
+}
+
+func decodeSixel(t *testing.T, s string, size image.Point) *image.RGBA {
+	dst := image.NewRGBA(image.Rectangle{Max: size})
+	body := sixelBody(t, s, size)
 	tokens := regexp.MustCompile(`#[0-9]+(?:;2;[0-9]+;[0-9]+;[0-9]+)?|![0-9]+\?|.`)
 	colors := map[string]color.RGBA{}
 	var ink color.RGBA
 	x, y := 0, 0
-	for _, tok := range tokens.FindAllString(strings.TrimSuffix(body, "\x1b\\"), -1) {
+	for _, tok := range tokens.FindAllString(body, -1) {
 		switch tok[0] {
 		case '$':
 			x = 0
@@ -161,7 +174,7 @@ func decodeSixel(t *testing.T, s string) image.Image {
 			x = 0
 			y += 6
 		case '!':
-			x += number(t, tok[1:len(tok)-1])
+			x += sixelGap(t, tok)
 		case '#':
 			fields := strings.Split(tok, ";")
 			if len(fields) == 5 {
@@ -174,6 +187,49 @@ func decodeSixel(t *testing.T, s string) image.Image {
 		}
 	}
 	return dst
+}
+
+func sixelGap(t *testing.T, tok string) int {
+	t.Helper()
+	n := number(t, tok[1:len(tok)-1])
+	if n < 1 || n > 255 {
+		t.Fatalf("invalid sixel repeat count %d", n)
+	}
+	return n
+}
+
+func TestSparseSixel(t *testing.T) {
+	parent := image.NewRGBA(image.Rect(0, 0, 530, 25))
+	src := parent.SubImage(image.Rect(3, 5, 514, 22)).(*image.RGBA)
+	// The middle band is empty. The last band contains only five rows.
+	src.SetRGBA(3, 5, color.RGBA{R: 127, A: 127})
+	src.SetRGBA(3+255, 5, color.RGBA{R: 128, A: 128})
+	src.SetRGBA(3+256, 5+1, color.RGBA{G: 255, A: 255})
+	src.SetRGBA(3+510, 5+5, color.RGBA{B: 255, A: 255})
+	src.SetRGBA(3+510, 5+16, color.RGBA{R: 255, A: 255})
+	want := image.NewRGBA(image.Rect(0, 0, 511, 17))
+	want.SetRGBA(255, 0, color.RGBA{R: 255, A: 255})
+	want.SetRGBA(256, 1, color.RGBA{G: 255, A: 255})
+	want.SetRGBA(510, 5, color.RGBA{B: 255, A: 255})
+	want.SetRGBA(510, 16, color.RGBA{R: 255, A: 255})
+
+	for _, tmux := range []bool{false, true} {
+		e := env
+		e.Tmux, e.Passthrough, e.TmuxFrameBytes = tmux, tmux, 1<<20
+		p, err := tm.Detect(e, sixel).Encode(src, image.Pt(64, 2), 0)
+		blank := strings.Repeat(" ", 64)
+		if err != nil || len(p.Rows) != 2 || p.Rows[0] != blank || p.Rows[1] != blank {
+			t.Fatalf("tmux=%t reservation %q, %v", tmux, p.Rows, err)
+		}
+		wire := p.Graphics
+		if tmux {
+			wire = unwrapTmux(t, wire)
+		}
+		got := decodeSixel(t, wire, want.Rect.Size())
+		if !bytes.Equal(got.Pix, want.Pix) {
+			t.Errorf("tmux=%t sparse sixel pixel mismatch", tmux)
+		}
+	}
 }
 
 func channel(t *testing.T, s string) byte {
