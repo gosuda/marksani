@@ -5,7 +5,20 @@ Pass `Render` a closed fence with language `d2`. On failure, show the
 original bytes from `LiteralError.Source`, which borrows the input slice.
 Treat SVG as untrusted. Checking the root, closing tags and viewBox does
 not sanitize it. Engines must return one SVG element without a prologue,
-with a space-separated numeric viewBox and only whitespace after the root.
+with no namespace or the SVG namespace. Include one unqualified `viewBox`
+attribute with four decimal numbers separated by XML whitespace. Signs
+and exponents are allowed. Width and height must be positive. Only XML
+whitespace may follow the root.
+
+Use `errors.Is(err, diagram.ErrInvalidSVG)` for malformed output. A bad
+viewport and previously classified structural errors also match
+`diagram.ErrViewBox`. Engine errors, cancellation and oversized output
+remain distinct.
+
+A successful `Engine.SVG` call transfers its output buffer to the caller.
+The engine must stop writing to the buffer. If an engine pools storage,
+copy the bytes before returning the storage to the pool. `Figure.SVG`
+uses the transferred bytes directly.
 
 The D2 adapter renders a single board with Dagre. Fences with multiple
 boards or a different layout engine fall back to the original source.
@@ -32,6 +45,12 @@ cancellation or deadline. It discards late results. Stopping the engine
 itself is cooperative: an engine that ignores cancellation may continue
 using CPU and memory indefinitely. Engines must tolerate overlapping calls.
 Use process isolation for hard CPU and memory limits.
+
+To cap active layouts, create a wrapper once with `diagram.Limit(engine, 2)`
+and share it across renderers. A waiting request can time out or be canceled.
+Once a call starts, its slot stays occupied until the engine returns, even
+if the caller has already stopped waiting. The limit covers engine calls.
+It does not cap waiting requests or SVG validation.
 
 ## Mermaid
 

@@ -3,12 +3,8 @@ package diagram
 import (
 	"bytes"
 	"context"
-	"encoding/xml"
 	"errors"
 	"fmt"
-	"math"
-	"strconv"
-	"strings"
 	"time"
 )
 
@@ -23,10 +19,13 @@ var (
 	ErrUnsupported = errors.New("unsupported diagram language")
 	ErrSourceLimit = errors.New("diagram source too large")
 	ErrOutputLimit = errors.New("diagram SVG too large")
-	ErrViewBox     = errors.New("invalid diagram SVG viewBox")
+	ErrInvalidSVG  = errors.New("invalid diagram SVG")
+	ErrViewBox     = fmt.Errorf("%w viewBox", ErrInvalidSVG)
 )
 
 type Engine interface {
+	// SVG transfers ownership of the returned bytes on success. The engine
+	// must not reuse the buffer, even when the caller stops waiting.
 	SVG(ctx context.Context, source []byte) ([]byte, error)
 }
 
@@ -42,11 +41,13 @@ type Fence struct {
 }
 
 type Figure struct {
+	// SVG belongs to the caller. The renderer retains no mutable aliases.
 	SVG           []byte
 	Width, Height float64
 }
 
 type LiteralError struct {
+	// Source borrows the original fence bytes.
 	Source []byte
 	Cause  error
 }
@@ -84,7 +85,7 @@ func (r Renderer) Render(ctx context.Context, fence Fence) (Figure, error) {
 }
 
 func render(ctx context.Context, engine Engine, source []byte) (Figure, error) {
-	if err := ctx.Err(); err != nil {
+	if err := cancellation(ctx); err != nil {
 		return Figure{}, fmt.Errorf("before diagram layout: %w", err)
 	}
 	type result struct {
@@ -99,9 +100,9 @@ func render(ctx context.Context, engine Engine, source []byte) (Figure, error) {
 	}()
 	select {
 	case <-ctx.Done():
-		return Figure{}, fmt.Errorf("diagram deadline: %w", ctx.Err())
+		return Figure{}, fmt.Errorf("diagram deadline: %w", cancellation(ctx))
 	case out := <-done:
-		if err := ctx.Err(); err != nil {
+		if err := cancellation(ctx); err != nil {
 			return Figure{}, fmt.Errorf("after diagram layout: %w", err)
 		}
 		return out.figure, out.err
@@ -110,7 +111,7 @@ func render(ctx context.Context, engine Engine, source []byte) (Figure, error) {
 
 func layout(ctx context.Context, engine Engine, source []byte) (Figure, error) {
 	svg, err := engine.SVG(ctx, source)
-	if cause := ctx.Err(); cause != nil {
+	if cause := cancellation(ctx); cause != nil {
 		return Figure{}, fmt.Errorf("after diagram layout: %w", cause)
 	}
 	if err != nil {
@@ -119,49 +120,18 @@ func layout(ctx context.Context, engine Engine, source []byte) (Figure, error) {
 	if len(svg) > MaxSVGBytes {
 		return Figure{}, ErrOutputLimit
 	}
-	decoder := xml.NewDecoder(bytes.NewReader(svg))
-	root, err := decoder.Token()
-	if err != nil {
-		return Figure{}, fmt.Errorf("read diagram root: %w", err)
-	}
-	start, ok := root.(xml.StartElement)
-	if !ok || start.Name.Local != "svg" {
-		return Figure{}, ErrViewBox
-	}
-	if err := decoder.Skip(); err != nil {
-		return Figure{}, fmt.Errorf("%w: %w", ErrViewBox, err)
-	}
-	if len(bytes.TrimSpace(svg[decoder.InputOffset():])) != 0 {
-		return Figure{}, ErrViewBox
-	}
-	return dimensions(start, svg)
+	return validateSVG(ctx, svg)
 }
 
-func dimensions(root xml.StartElement, svg []byte) (Figure, error) {
-	var fields []string
-	for _, attr := range root.Attr {
-		if attr.Name.Local == "viewBox" {
-			fields = strings.Fields(attr.Value)
-			break
-		}
+// Keep errors.Is matches for context cancellation alongside custom causes.
+func cancellation(ctx context.Context) error {
+	err := ctx.Err()
+	if err == nil {
+		return nil
 	}
-	return parseViewBox(fields, svg)
-}
-
-func parseViewBox(fields []string, svg []byte) (Figure, error) {
-	if len(fields) != 4 {
-		return Figure{}, ErrViewBox
+	cause := context.Cause(ctx)
+	if errors.Is(cause, err) {
+		return cause
 	}
-	var box [4]float64
-	for i, field := range fields {
-		value, err := strconv.ParseFloat(field, 64)
-		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
-			return Figure{}, ErrViewBox
-		}
-		box[i] = value
-	}
-	if box[2] <= 0 || box[3] <= 0 {
-		return Figure{}, ErrViewBox
-	}
-	return Figure{SVG: svg, Width: box[2], Height: box[3]}, nil
+	return fmt.Errorf("%w: %w", err, cause)
 }
