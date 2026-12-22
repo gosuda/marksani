@@ -6,9 +6,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -24,30 +22,6 @@ type example struct {
 	Number   int    `json:"example"`
 	Markdown string `json:"markdown"`
 	HTML     string `json:"html"`
-}
-
-func main() {
-	notice, err := os.ReadFile(directory + "NOTICE")
-	if err != nil {
-		log.Fatal(err)
-	}
-	pins := pin.FindAllStringSubmatch(string(notice), -1)
-	if len(pins) != 2 {
-		log.Fatal("expected two source pins in NOTICE")
-	}
-	for i, family := range []string{"commonmark", "gfm"} {
-		data, err := download(pins[i][1], pins[i][2])
-		if err != nil {
-			log.Fatal(err)
-		}
-		rows, err := generate(family, pins[i][1], data)
-		if err != nil {
-			log.Fatal(err)
-		}
-		if err := os.WriteFile(directory+family+".jsonl", rows, 0o600); err != nil {
-			log.Fatal(err)
-		}
-	}
 }
 
 func download(url, digest string) ([]byte, error) {
