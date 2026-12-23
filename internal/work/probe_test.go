@@ -49,6 +49,7 @@ type outcome struct {
 	outOfRange int
 	alloc      uint64
 	elapsed    time.Duration
+	adjusted   time.Duration
 	patches    int
 	sealed     int
 	through    int
@@ -137,7 +138,33 @@ func runChunkedPreview(src []byte) (outcome, error) {
 	return out, nil
 }
 
+const calibrationTarget = 5 * time.Millisecond
+
+var calibrationData = func() []byte {
+	data := make([]byte, 32*1024)
+	for i := range data {
+		data[i] = byte(i*31 + 17)
+	}
+	return data
+}()
+
+var calibrationSink uint64
+
+func calibrate() time.Duration {
+	start := time.Now()
+	var checksum uint64
+	for range 16 {
+		for _, b := range calibrationData {
+			checksum ^= uint64(b)
+			checksum *= 1099511628211
+		}
+	}
+	calibrationSink += checksum
+	return time.Since(start)
+}
+
 func measure(src []byte, run runner) (outcome, error) {
+	calBefore := calibrate()
 	runtime.GC()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
@@ -146,6 +173,12 @@ func measure(src []byte, run runner) (outcome, error) {
 	out, err := run(src)
 	out.elapsed = time.Since(start)
 	debug.SetGCPercent(prev)
+	calAfter := calibrate()
+	if average := (calBefore + calAfter) / 2; average == 0 {
+		out.adjusted = out.elapsed
+	} else {
+		out.adjusted = out.elapsed * calibrationTarget / average
+	}
 	runtime.ReadMemStats(&after)
 	out.alloc = after.TotalAlloc - before.TotalAlloc
 	return out, err
@@ -221,14 +254,16 @@ type fixture struct {
 }
 
 type scalePoint struct {
-	scale      int
-	fix        fixture
-	read       int64
-	alloc      uint64
-	elapsed    time.Duration
-	first      outcome
-	elapsedAll []time.Duration
-	allocAll   []uint64
+	scale       int
+	fix         fixture
+	read        int64
+	alloc       uint64
+	elapsed     time.Duration
+	adjusted    time.Duration
+	first       outcome
+	elapsedAll  []time.Duration
+	adjustedAll []time.Duration
+	allocAll    []uint64
 }
 
 func (p *scalePoint) bytes() int { return len(p.fix.src) }
@@ -247,6 +282,7 @@ func measurePoint(t *testing.T, name string, point *scalePoint, run runner) {
 		t.Errorf("%s %dx: source bytes examined changed between runs: %d, want %d", name, point.scale, out.readBytes, point.read)
 	}
 	point.elapsedAll = append(point.elapsedAll, out.elapsed)
+	point.adjustedAll = append(point.adjustedAll, out.adjusted)
 	point.allocAll = append(point.allocAll, out.alloc)
 }
 
@@ -277,7 +313,7 @@ func checkSlopes(t *testing.T, name string, points []*scalePoint) {
 	for _, point := range points[1:] {
 		checkSlope(t, name, slopeCheck{"source bytes examined", base.bytes(), float64(base.read), point.bytes(), float64(point.read)})
 		checkSlope(t, name, slopeCheck{"allocated bytes", base.bytes(), float64(base.alloc), point.bytes(), float64(point.alloc)})
-		checkSlope(t, name, slopeCheck{"median elapsed", base.bytes(), float64(base.elapsed), point.bytes(), float64(point.elapsed)})
+		checkSlope(t, name, slopeCheck{"median load-normalized elapsed", base.bytes(), float64(base.adjusted), point.bytes(), float64(point.adjusted)})
 	}
 }
 
@@ -322,8 +358,9 @@ func finishPoint(t *testing.T, spec pathSpec, point *scalePoint) {
 	t.Helper()
 	point.alloc = medianUint64(point.allocAll)
 	point.elapsed = medianDuration(point.elapsedAll)
-	t.Logf("%s %dx: bytes=%d sourceRead=%d alloc=%d medianElapsed=%s patches=%d sealed=%d",
-		spec.name, point.scale, point.bytes(), point.read, point.alloc, point.elapsed, point.first.patches, point.first.sealed)
+	point.adjusted = medianDuration(point.adjustedAll)
+	t.Logf("%s %dx: bytes=%d sourceRead=%d alloc=%d medianAdjusted=%s medianElapsed=%s patches=%d sealed=%d",
+		spec.name, point.scale, point.bytes(), point.read, point.alloc, point.adjusted, point.elapsed, point.first.patches, point.first.sealed)
 	if spec.readBound > 0 && float64(point.read) > spec.readBound*float64(point.bytes()) {
 		t.Errorf("%s %dx: source bytes examined %d exceed %.2f x input %d", spec.name, point.scale, point.read, spec.readBound, point.bytes())
 	}
