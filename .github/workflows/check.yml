@@ -36,7 +36,7 @@ jobs:
         shell: bash
         run: |
           version=$(go env GOVERSION)
-          for module in go.mod diagram/d2/go.mod diagram/mermaid/go.mod; do
+          for module in go.mod diagram/d2/go.mod diagram/mermaid/go.mod testdata/consumer/go.mod; do
             pinned=$(awk '$1 == "go" {sub(/\r$/, "", $2); print "go" $2}' "$module")
             if [[ "$pinned" != "$version" ]]; then
               echo "::error file=$module::Update $pinned to $version"
