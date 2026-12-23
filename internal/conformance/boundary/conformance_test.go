@@ -34,6 +34,7 @@ func TestHandReasons(t *testing.T) {
 		{"[a]: /u\n\nx\n", 8, 8, "title"},
 		{"[a]: /u \"t1\nt2\"\n\nx\n", 12, 12, "open title"},
 		{"[a]\n\n[a]: /u\n\n", 5, 4, "definition of a on the next line"},
+		{"[d]\n\n[d]:u\n", 6, 5, "definition completed from open bracket for d"},
 		{"[a]\n\n[a]: /one\n\n[a]: /two\n\n", 15, 4, "title"},
 		{"a\n    b\n\n", 2, 2, "indented text 4"},
 		{"a\n  \n", 4, 2, "text"},

@@ -15,3 +15,9 @@ check: gates
 
 mutations:
     go test -tags mutation -run '^TestProductionMutations$' -count=1 -v ./internal/conformance/mutation
+
+# Run the section 6 differential tiers at the given depth (0 to 6).
+# Note that depth 4 Tier2 currently fails the production scanner, and that
+# depth 6 (1051835164 sessions) is not expected to finish anywhere.
+boundary depth='3':
+    MARKSANI_BOUNDARY_DEPTH={{depth}} go test -race -count=1 -timeout 120m -run '^TestTier[12]$' ./internal/conformance/boundary/

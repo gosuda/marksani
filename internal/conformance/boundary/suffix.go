@@ -79,6 +79,7 @@ const maxLabels = 6
 func (o *Oracle) family(prefix []byte, first string) []suffix {
 	family := append([]suffix{{seenName, nil}}, adversarial...)
 	family = append(family, o.labeled(prefix)...)
+	family = append(family, o.bracketCompletions(prefix)...)
 	family = append(family, insideOpenContainers(prefix, family)...)
 	if i := slices.IndexFunc(family, func(s suffix) bool { return s.Name == first }); i > 0 {
 		family[0], family[i] = family[i], family[0]
@@ -101,6 +102,26 @@ func (o *Oracle) labeled(prefix []byte) []suffix {
 			suffix{"definition of " + label + " inside a quote", append([]byte("> "), def...)},
 			suffix{"completion into a definition of " + label, []byte(":/x\n")},
 		)
+	}
+	return out
+}
+
+func (o *Oracle) bracketCompletions(prefix []byte) []suffix {
+	lines := strings.Split(string(bareCarriageReturnsAsLineFeeds(prefix)), "\n")
+	last := lines[len(lines)-1]
+	i := strings.LastIndex(last, "[")
+	if i < 0 {
+		return nil
+	}
+	content := last[i+1:]
+	if strings.Contains(content, "]") {
+		return nil
+	}
+	var out []suffix
+	for _, label := range o.Model(prefix).pending {
+		if strings.HasPrefix(label, content) {
+			out = append(out, suffix{"definition completed from open bracket for " + label, []byte(label[len(content):] + "]:/x\n")})
+		}
 	}
 	return out
 }

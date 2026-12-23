@@ -13,8 +13,16 @@
 // scanners, so the oracle itself is under test too. Failures are Witnesses
 // that shrink and replay.
 //
-// MARKSANI_BOUNDARY_DEPTH raises the depth of both tiers; every level holds
-// fifteen times as many documents.
+// MARKSANI_BOUNDARY_DEPTH sets the depth of both tiers, range 0 to
+// maxTierDepth (6); unset means default depth 3 from tier_test.go, and
+// set values used exactly. Exact session totals are 161539 at depth 3,
+// 3138289 at depth 4, and 1051835164 at depth 6, pinned by
+// TestTierSessionCounts. Depth 6 is run by no target because the
+// measured depth 4 timings extrapolate to days and cache turnover
+// grows faster than session count. Closing the gap needs an oracle
+// sharing parse state across prefixes. Depth 4 Tier1 passes, but
+// depth 4 Tier2 fails the production scanner, so no CI job runs
+// depth 4.
 package boundary
 
 import (

@@ -61,14 +61,22 @@ func (w Witness) signature() string {
 // the pinned goldmark and the extensions of the main renderer, and is safe for
 // concurrent use.
 type Oracle struct {
-	window int
-	seed   maphash.Seed
-	shards [cacheShards]cacheShard
+	window   int
+	seed     maphash.Seed
+	shards   [cacheShards]cacheShard
+	furthest [cacheShards]cutShard
 }
 
 type cacheShard struct {
 	mu     sync.Mutex
 	models map[string]Model
+}
+
+// cutShard caches Furthest cuts by prefix. Its entries clear wholesale
+// at cacheLimit, the same policy as Model.
+type cutShard struct {
+	mu   sync.Mutex
+	cuts map[string]int
 }
 
 // New returns an Oracle with the given forward reference window: a reference
@@ -78,6 +86,7 @@ func New(window int) *Oracle {
 	o := &Oracle{window: window, seed: maphash.MakeSeed()}
 	for i := range o.shards {
 		o.shards[i].models = map[string]Model{}
+		o.furthest[i].cuts = map[string]int{}
 	}
 	return o
 }
@@ -183,14 +192,31 @@ func (o *Oracle) Refuters(prefix []byte, cut int) []string {
 }
 
 // Furthest returns the greatest cut of prefix that no continuation refutes.
+// Furthest is a pure function of the prefix for a fixed window, so results
+// are memoized by string(prefix).
 func (o *Oracle) Furthest(prefix []byte) int {
+	shard := &o.furthest[maphash.Bytes(o.seed, prefix)%cacheShards]
+	shard.mu.Lock()
+	if cut, ok := shard.cuts[string(prefix)]; ok {
+		shard.mu.Unlock()
+		return cut
+	}
+	shard.mu.Unlock()
+	result := 0
 	l := o.lookahead(prefix, o.family(prefix, ""))
 	for cut := len(prefix); cut > 0; cut-- {
 		if l.refute(cut) == nil {
-			return cut
+			result = cut
+			break
 		}
 	}
-	return 0
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	if len(shard.cuts) >= cacheLimit {
+		shard.cuts = map[string]int{}
+	}
+	shard.cuts[string(prefix)] = result
+	return result
 }
 
 // Schedule returns, for every length of a prefix of src, the Furthest cut of

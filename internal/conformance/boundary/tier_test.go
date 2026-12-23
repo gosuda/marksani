@@ -10,6 +10,15 @@ import (
 	"testing"
 )
 
+// defaultTierDepth is used when MARKSANI_BOUNDARY_DEPTH is unset.
+const defaultTierDepth = 3
+
+// maxTierDepth is the largest accepted MARKSANI_BOUNDARY_DEPTH value.
+const maxTierDepth = 6
+
+// tierBatchSize is the most sessions forEachTierBatch passes to one Check at a time.
+const tierBatchSize = 65536
+
 var unlimited = New(0)
 
 func init() {
@@ -41,31 +50,81 @@ func TestTier2(t *testing.T) {
 
 func tierDepth(t *testing.T) int {
 	t.Helper()
-	set := os.Getenv("MARKSANI_BOUNDARY_DEPTH")
+	set, ok := os.LookupEnv("MARKSANI_BOUNDARY_DEPTH")
+	if !ok {
+		return defaultTierDepth
+	}
 	depth, err := strconv.Atoi(set)
-	if set != "" && err != nil {
+	if err != nil {
 		t.Fatalf("MARKSANI_BOUNDARY_DEPTH %q: %v", set, err)
 	}
-	return max(depth, 2)
+	if depth < 0 || depth > maxTierDepth {
+		t.Fatalf("MARKSANI_BOUNDARY_DEPTH %q: outside 0..%d", set, maxTierDepth)
+	}
+	return depth
 }
 
 func judgeRegistered(t *testing.T, options CheckOptions, depth int) {
 	t.Helper()
-	sessions := TierSessions(depth)
 	for _, c := range registered() {
-		rep := unlimited.Check(c.New, sessions, options)
-		if rep.Cost < rep.Ideal {
-			t.Errorf("%s: cost %d undercuts the ideal %d", c.Name, rep.Cost, rep.Ideal)
+		var totalSessions, totalCuts, totalCost, totalIdeal, totalWorst int
+		var totalFailures int
+		var firstFailure *Witness
+		forEachTierBatch(depth, func(batch []Session) {
+			rep := unlimited.Check(c.New, batch, options)
+			totalSessions += rep.Sessions
+			totalCuts += rep.Cuts
+			totalCost += rep.Cost
+			totalIdeal += rep.Ideal
+			totalWorst += rep.Worst
+			totalFailures += len(rep.Failures)
+			if firstFailure == nil && len(rep.Failures) > 0 {
+				first := rep.Failures[0]
+				firstFailure = &first
+			}
+		})
+		if totalCost < totalIdeal {
+			t.Errorf("%s: cost %d undercuts the ideal %d", c.Name, totalCost, totalIdeal)
 		}
-		if len(rep.Failures) == 0 {
-			t.Logf("%s: %d sessions, %d cuts, cost %d, ideal %d, worst %d", c.Name, rep.Sessions, rep.Cuts, rep.Cost, rep.Ideal, rep.Worst)
+		if firstFailure == nil {
+			t.Logf("%s: depth %d, %d sessions, %d cuts, cost %d, ideal %d, worst %d", c.Name, depth, totalSessions, totalCuts, totalCost, totalIdeal, totalWorst)
 			continue
 		}
-		w, err := Shrink(unlimited, c.New, rep.Failures[0])
+		w, err := Shrink(unlimited, c.New, *firstFailure)
 		if err != nil {
-			t.Fatalf("%s: %d failures, first %#v does not replay: %v", c.Name, len(rep.Failures), rep.Failures[0], err)
+			t.Fatalf("%s: %d failures, first %#v does not replay: %v", c.Name, totalFailures, *firstFailure, err)
 		}
-		t.Errorf("%s: %d failures, first minimized %#v", c.Name, len(rep.Failures), w)
+		t.Errorf("%s: %d failures, first minimized %#v", c.Name, totalFailures, w)
+	}
+}
+
+// forEachTierBatch calls fn with successive batches of at most tierBatchSize
+// sessions from TierSessions(depth), preserving its order.
+func forEachTierBatch(depth int, fn func(batch []Session)) {
+	batch := make([]Session, 0, tierBatchSize)
+	add := func(d Document, endings ...Ending) {
+		for _, s := range Sessions(d, endings...) {
+			batch = append(batch, s)
+			if len(batch) == tierBatchSize {
+				fn(batch)
+				batch = make([]Session, 0, tierBatchSize)
+			}
+		}
+	}
+	for d := range Sequences(depth, Templates()) {
+		add(d, LF, CRLF)
+		if depth == 1 {
+			add(d, CR, Mixed, Open)
+		}
+	}
+	for d := range Sequences(1, slices.Concat(Templates(), Constructs())) {
+		add(d, LF, CRLF)
+		for _, w := range everyWrapper[1:] {
+			add(d.Nest(w), LF)
+		}
+	}
+	if len(batch) > 0 {
+		fn(batch)
 	}
 }
 
@@ -184,4 +243,85 @@ func familyGroups() [][]Session {
 		}
 	}
 	return groups
+}
+
+// TestTierSessionCounts pins the exact session totals of every tier depth so
+// a generator change cannot silently shrink coverage. Depth 6 is the plan
+// requirement: 12,204,241 documents of zero to six template lines, giving
+// 489,738,761 LF-only sessions and 1,051,835,164 sessions in TierSessions.
+func TestTierSessionCounts(t *testing.T) {
+	want := []int{4508, 11014, 161539, 3138289, 58572664, 1051835164}
+	for depth := 1; depth <= maxTierDepth; depth++ {
+		if got := countTierSessions(depth); got != want[depth-1] {
+			t.Errorf("depth %d: %d sessions, want %d", depth, got, want[depth-1])
+		}
+	}
+	for depth := 1; depth <= 2; depth++ {
+		if got, built := countTierSessions(depth), len(TierSessions(depth)); got != built {
+			t.Errorf("depth %d: counted %d sessions, TierSessions builds %d", depth, got, built)
+		}
+	}
+}
+
+// countTierSessions counts TierSessions(depth) without materializing it: for
+// each ending it convolves template line lengths by line count, then applies
+// the byte length Document.Bytes gives that ending.
+func countTierSessions(depth int) int {
+	endings := []Ending{LF, CRLF}
+	if depth == 1 {
+		endings = append(endings, CR, Mixed, Open)
+	}
+	return countTemplateSessions(depth, endings) + countConstructSessions()
+}
+
+func countTemplateSessions(depth int, endings []Ending) int {
+	byLines := []map[int]int{{0: 1}}
+	for k := 1; k <= depth; k++ {
+		next := map[int]int{}
+		for sum, count := range byLines[k-1] {
+			for _, tpl := range Templates() {
+				next[sum+len(tpl.Line)] += count
+			}
+		}
+		byLines = append(byLines, next)
+	}
+	total := 0
+	for _, e := range endings {
+		for k, sums := range byLines {
+			for sum, count := range sums {
+				total += count * everySplitCount(tierByteLen(sum, k, e))
+			}
+		}
+	}
+	return total
+}
+
+func tierByteLen(sum, lines int, e Ending) int {
+	n := sum
+	for i := 0; i < lines-1; i++ {
+		n += len(e.terminator(i))
+	}
+	if lines > 0 && e != Open {
+		n += len(e.terminator(lines - 1))
+	}
+	return n
+}
+
+func countConstructSessions() int {
+	total := 0
+	for d := range Sequences(1, slices.Concat(Templates(), Constructs())) {
+		total += everySplitCount(len(d.Bytes(LF))) + everySplitCount(len(d.Bytes(CRLF)))
+		for _, w := range everyWrapper[1:] {
+			total += everySplitCount(len(d.Nest(w).Bytes(LF)))
+		}
+	}
+	return total
+}
+
+// everySplitCount is len(EverySplit(src)) for a source of n bytes.
+func everySplitCount(n int) int {
+	if n == 0 {
+		return 2
+	}
+	return n + 1
 }

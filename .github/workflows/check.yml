@@ -55,6 +55,7 @@ jobs:
         shell: bash
         run: |
           git clone --depth 1 --branch 0.31.2 https://github.com/commonmark/cmark.git "$RUNNER_TEMP/cmark-0.31.2-src"
+          [[ "$(git -C "$RUNNER_TEMP/cmark-0.31.2-src" rev-parse HEAD)" == "eec0eeba6d31189fd828314576494566d539b1e3" ]]
           cmake -S "$RUNNER_TEMP/cmark-0.31.2-src" -B "$RUNNER_TEMP/cmark-0.31.2-build" -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/cmark-0.31.2-build" --config Release
           echo "CMARK_BIN=$RUNNER_TEMP/cmark-0.31.2-build/src/cmark" >> "$GITHUB_ENV"
