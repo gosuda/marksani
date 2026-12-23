@@ -101,7 +101,6 @@ func TestDefinitionScope(t *testing.T) {
 func TestPendingReferenceInsideParagraph(t *testing.T) {
 	const src = "text\n[d]: /u\n\n\n"
 	checkSealed(t, src, "")
-	verify(t, nil, src)
 	checkSealed(t, src+"[d]: /d\n", "/d")
 	checkSealed(t, "[d]\n\nt\n", "")
 	checkSealed(t, "[d]\n\n[d]:u", "u")
@@ -130,6 +129,7 @@ func finalSeals(t *testing.T, src string) []seal {
 
 func checkSealed(t *testing.T, src, destination string) {
 	t.Helper()
+	verify(t, nil, src)
 	seals := finalSeals(t, src)
 	var bindings []commit.Binding
 	for _, s := range seals {
