@@ -169,14 +169,20 @@ func measure(src []byte, run runner) (outcome, error) {
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	prev := debug.SetGCPercent(-1)
+	cpuBefore, cpuOK := processCPU()
 	start := time.Now()
 	out, err := run(src)
 	out.elapsed = time.Since(start)
+	cpuAfter, cpuOKAfter := processCPU()
 	debug.SetGCPercent(prev)
 	calAfter := calibrate()
-	if average := (calBefore + calAfter) / 2; average == 0 {
+	average := (calBefore + calAfter) / 2
+	switch {
+	case cpuOK && cpuOKAfter && cpuAfter > cpuBefore:
+		out.adjusted = cpuAfter - cpuBefore
+	case average == 0:
 		out.adjusted = out.elapsed
-	} else {
+	default:
 		out.adjusted = out.elapsed * calibrationTarget / average
 	}
 	runtime.ReadMemStats(&after)
@@ -313,7 +319,7 @@ func checkSlopes(t *testing.T, name string, points []*scalePoint) {
 	for _, point := range points[1:] {
 		checkSlope(t, name, slopeCheck{"source bytes examined", base.bytes(), float64(base.read), point.bytes(), float64(point.read)})
 		checkSlope(t, name, slopeCheck{"allocated bytes", base.bytes(), float64(base.alloc), point.bytes(), float64(point.alloc)})
-		checkSlope(t, name, slopeCheck{"median load-normalized elapsed", base.bytes(), float64(base.adjusted), point.bytes(), float64(point.adjusted)})
+		checkSlope(t, name, slopeCheck{"median adjusted elapsed", base.bytes(), float64(base.adjusted), point.bytes(), float64(point.adjusted)})
 	}
 }
 
