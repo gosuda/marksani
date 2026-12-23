@@ -1,7 +1,7 @@
 set windows-shell := ["bash", "-eu", "-c"]
 
 gates:
-    go run ./internal/cmd/gate deps . ./internal/corpus
+    go run ./internal/cmd/gate deps
     go run ./internal/cmd/gate licenses
     go run ./internal/cmd/gate modules
 
@@ -11,3 +11,4 @@ check: gates
     go vet ./...
     golangci-lint run
     go test -race ./...
+    go -C testdata/consumer test -mod=readonly -race -count=1 ./...

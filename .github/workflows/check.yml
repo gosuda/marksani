@@ -52,6 +52,8 @@ jobs:
           install-only: true
       - name: Standalone checks with the dependency, licence and replace gates
         run: just check
+      - name: Test the external consumer module
+        run: go -C testdata/consumer test -mod=readonly -race -count=1 ./...
       - name: Test optional diagram engines
         if: runner.os == 'Linux'
         shell: bash

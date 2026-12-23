@@ -161,7 +161,7 @@ The root package does not invoke these packages. Start diagram layout for a seal
 
 ## Development
 
-Run `just check` with a C compiler, `just`, a Unix shell with `find`, and `golangci-lint` v2.16.0. It checks formatting, runs `go vet` and the linter, and runs `go test -race ./...`. Run the [adapter checks](diagram/README.md#mermaid) separately.
+Run `just check` with a C compiler, `just`, a Unix shell with `find`, and `golangci-lint` v2.16.0. It checks formatting, runs `go vet` and the linter, and runs `go test -race ./...`. The dependency, licence and replace gates also cover the delegated math, termmath and diagram packages and both nested diagram modules, and `just check` runs the [external consumer module](testdata/consumer/README.md), which proves the root package from a clean module with goldmark v2 as its only external dependency. Run the [adapter checks](diagram/README.md#mermaid) separately.
 
 Work on a branch and open a pull request. For rendering changes, include the Markdown input and its expected meaning. The [example corpus](testdata/corpus/README.md) describes the cases and how to regenerate them. To exercise real fonts, follow the [math font setup](math/README.md#drawing).
 

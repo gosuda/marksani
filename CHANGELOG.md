@@ -12,6 +12,7 @@ The first tagged release, with `DialectRevision` 1.
 - Block roles, inline runs with byte spans for copy, grades and reasons for repaired syntax, and typed diagnostics.
 - Exported dialect limits such as `ReferenceWindow`, `MaxRegionBytes` and `StepsPerByte`.
 - Exported bounds of the optional packages: `diagram.MaxD2SourceBytes`, `mermaid.MaxNodes`, `mermaid.MaxEdges`, `mermaid.MaxTextBytes` and the `termmath` placement limits.
+- An external consumer module under `testdata/consumer` that builds and tests the root package standalone (goldmark v2 is its only external dependency), plus public-API examples and probe tests for the delegated math, diagram and termmath packages.
 
 ### Changed
 

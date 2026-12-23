@@ -5,12 +5,20 @@
 //
 // Without a name it runs the three gates.
 //
-// deps lists what the named packages reach, tests included, and fails on
-// anything but the standard library, the module's own internal packages and
-// goldmark v2. The default package is the root package.
+// deps lists what the named packages reach, tests included. With no
+// patterns it runs the root profile ("." and "./internal/corpus"), the
+// delegated profile ("./math", "./termmath" and "./diagram"), and every
+// nested module. Root and internal packages may reach only the standard
+// library, the module's own packages and goldmark v2. Delegated packages
+// may also reach displaywidth, uax29, go-text/typesetting, rivo/uniseg,
+// x/image, x/sys and x/text. A nested module may reach only modules its
+// go.mod requires, and neither diagram module may reach the other engine.
 //
-// licenses lists the files of the module zip, which is the tree without
-// nested modules, vendor directories and .git, and fails when:
+// licenses scans the root module and every nested module, each of which
+// needs its own LICENSE and NOTICE, and prefixes nested findings with the
+// module directory. For each module it lists the files of the module zip,
+// which is the tree without nested modules, vendor directories and .git,
+// and fails when:
 //
 //   - go.mod, NOTICE or the Apache License 2.0 text as LICENSE is missing
 //   - a licence or notice file is neither in the root, under testdata nor one
@@ -34,6 +42,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -97,18 +106,30 @@ func selection(args []string) ([]gate, []string, error) {
 	return nil, nil, fmt.Errorf("unknown gate %q: run with deps, licenses or modules", args[0])
 }
 
-func dependencyViolations(dir string, patterns []string) ([]string, string, error) {
-	if len(patterns) == 0 {
-		patterns = []string{"."}
-	}
-	return dependencies(dir, patterns)
-}
-
 func licenseViolations(dir string, args []string) ([]string, string, error) {
 	if len(args) > 0 {
 		return nil, "", errors.New("licenses takes no package arguments")
 	}
-	return scan(dir)
+	manifests, err := allManifests(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	var problems, summaries []string
+	for _, manifest := range manifests {
+		moduleDir := filepath.Dir(filepath.FromSlash(manifest))
+		found, summary, err := scan(filepath.Join(dir, moduleDir))
+		if err != nil {
+			return nil, "", err
+		}
+		summaries = append(summaries, summary)
+		for _, problem := range found {
+			if moduleDir != "." {
+				problem = filepath.ToSlash(moduleDir) + ": " + problem
+			}
+			problems = append(problems, problem)
+		}
+	}
+	return problems, strings.Join(summaries, "; "), nil
 }
 
 func moduleViolations(dir string, args []string) ([]string, string, error) {

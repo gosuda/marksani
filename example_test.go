@@ -32,6 +32,23 @@ func sameError(a, b error) bool {
 	return errors.Is(a, b) && errors.Is(b, a)
 }
 
+func ExampleStream() {
+	text := []byte("# Walk\n\nTake the **train**.\n")
+	sink := func(p marksani.Patch) error {
+		for _, block := range p.Sealed {
+			say("sealed", block.ID, block.Kind, block.Span, "final:", p.Final)
+		}
+		return nil
+	}
+	stream := marksani.NewStream("walk:1", bytes.NewReader(text), sink)
+	checked(stream.Feed(text))
+	checked(stream.Finish())
+	// Output:
+	// sealed walk:1#0 heading {0 7} final: false
+	// sealed walk:1#7 trivia {7 8} final: false
+	// sealed walk:1#8 paragraph {8 28} final: true
+}
+
 func ExampleNewStream() {
 	text := []byte("# A short walk\n\nTake the **train**.\n")
 	sink := func(p marksani.Patch) error {

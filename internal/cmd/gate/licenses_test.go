@@ -195,6 +195,40 @@ func TestLicenceScanSummary(t *testing.T) {
 	}
 }
 
+func TestLicenceGateCoversNestedModules(t *testing.T) {
+	dir := write(t, repository(t))
+	found, _, err := licenseViolations(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"diagram/d2: LICENSE is missing from the module zip",
+		"diagram/d2: " + noEntry("unlicensed.jsonl", "NOTICE"),
+	} {
+		if !slices.Contains(found, want) {
+			t.Errorf("found %v, want %q among them", found, want)
+		}
+	}
+
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	apache, err := fs.ReadFile(os.DirFS(root), "LICENSE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	notice := "Marksani diagram adapters\nCopyright 2026 metaphoric-dev from Gosuda Labs\n\nunlicensed.jsonl is an original example under Apache-2.0.\n"
+	dir = write(t, append(repository(t),
+		file{"diagram/d2/LICENSE", string(apache)},
+		file{"diagram/d2/NOTICE", notice},
+	))
+	found, _, err = licenseViolations(dir, nil)
+	if err != nil || len(found) != 0 {
+		t.Fatalf("licensed nested module: found %v, err %v", found, err)
+	}
+}
+
 func TestModuleFilesOmitLinks(t *testing.T) {
 	dir := write(t, repository(t))
 	link := filepath.Join(dir, "testdata", "corpus", "link.jsonl")
