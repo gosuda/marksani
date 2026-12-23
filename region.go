@@ -297,11 +297,31 @@ func stripFrontColumns(s string, cols int) string {
 	return s[i:]
 }
 
+func (s *stream) readTail(from, to int) ([]byte, error) {
+	if s.tailBase == from && len(s.tailCache) <= to-from {
+		if len(s.tailCache) < to-from {
+			missing, err := s.read(from+len(s.tailCache), to)
+			if err != nil {
+				return nil, err
+			}
+			s.tailCache = append(s.tailCache, missing...)
+		}
+		return s.tailCache, nil
+	}
+	raw, err := s.read(from, to)
+	if err != nil {
+		return nil, err
+	}
+	s.tailBase = from
+	s.tailCache = raw
+	return s.tailCache, nil
+}
+
 func (s *stream) tail(end int) ([]Block, error) {
 	if s.sealed >= end {
 		return nil, nil
 	}
-	raw, err := s.read(s.sealed, end)
+	raw, err := s.readTail(s.sealed, end)
 	if err != nil {
 		return nil, err
 	}

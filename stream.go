@@ -78,6 +78,8 @@ type stream struct {
 	carry      commit.Mode
 	sealed     int
 	end        int
+	tailBase   int
+	tailCache  []byte
 	through    int
 	disputed   bool
 	revision   uint64
