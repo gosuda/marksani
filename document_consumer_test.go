@@ -45,20 +45,18 @@ func drawRows(rows []terminalRow, blocks []marksani.Block) []terminalRow {
 	return rows
 }
 
-func TestBlockStreamPrintsSealedRolesOnce(t *testing.T) {
-	var stream marksani.BlockStream
+func TestStreamPrintsSealedRolesOnce(t *testing.T) {
+	var stream delivery
 	var scrollback, preview []terminalRow
 	feed := func(chunk string) marksani.Patch {
 		t.Helper()
-		if _, err := stream.Write([]byte(chunk)); err != nil {
-			t.Fatal(err)
-		}
+		feedBlocks(t, &stream, []byte(chunk))
 		return stream.Preview()
 	}
 	display := func(patch marksani.Patch, printed []terminalRow, live ...terminalRow) {
 		t.Helper()
-		scrollback = drawRows(scrollback, patch.Sealed)
-		preview = drawRows(preview[:0], patch.Tail)
+		scrollback = drawRows(scrollback, content(patch.Sealed))
+		preview = drawRows(preview[:0], content(patch.Tail))
 		if !slices.Equal(scrollback, printed) || !slices.Equal(preview, live) {
 			t.Fatalf("at byte %d: scrollback %+v, preview %+v; want %+v and %+v", patch.Through, scrollback, preview, printed, live)
 		}
@@ -69,28 +67,29 @@ func TestBlockStreamPrintsSealedRolesOnce(t *testing.T) {
 	resolved := terminalRow{role: marksani.UnorderedList, text: "地図\ufffd 雪&茶へ", bold: "雪&茶", underlined: "雪&茶"}
 	display(feed(walkHeading+walkItem), []terminalRow{heading}, pending)
 	display(feed(walkDefinition), []terminalRow{heading}, resolved)
-	for range 2 {
-		display(stream.Finish(), []terminalRow{heading, resolved})
-	}
+	display(stream.Finish(), []terminalRow{heading, resolved})
+	requireDrained(t, &stream, len(walkHeading+walkItem+walkDefinition))
 }
 
-func TestBlockStreamRetractsAnApparentFenceCloser(t *testing.T) {
+func TestStreamRetractsAnApparentFenceCloser(t *testing.T) {
 	const heading = "# 경로\r\n\r\n"
 	const diagram = "~~~d2\r\nnorth -> south\r\n~~~"
 	const rest = " not a closer\r\n"
 	const closeLine = "~~~\r\n"
-	var stream marksani.BlockStream
+	var stream delivery
 	feedBlocks(t, &stream, []byte(heading+diagram))
 	first := stream.Preview()
+	first.Sealed, first.Tail = content(first.Sealed), content(first.Tail)
 	requireBlockKinds(t, first.Sealed, marksani.Heading)
 	requireBlockKinds(t, first.Tail, marksani.CodeBlock)
 	anchor := first.Tail[0].Span.Start
-	if anchor != len(heading) || first.Tail[0].Fence != marksani.ClosedFence {
-		t.Fatalf("apparent closer must remain provisional at byte %d: %+v", len(heading), first)
+	if anchor != len(heading) || first.Tail[0].Fence != marksani.OpenFence {
+		t.Fatalf("a partial closer must stay tentative at byte %d: %+v", len(heading), first)
 	}
 
 	feedBlocks(t, &stream, []byte(rest))
 	next := stream.Preview()
+	next.Sealed, next.Tail = content(next.Sealed), content(next.Tail)
 	requireBlockKinds(t, next.Sealed)
 	requireBlockKinds(t, next.Tail, marksani.CodeBlock)
 	retracted := next.Tail[0]
@@ -100,14 +99,23 @@ func TestBlockStreamRetractsAnApparentFenceCloser(t *testing.T) {
 
 	feedBlocks(t, &stream, []byte(closeLine+"\r\nBelow\r\n"))
 	end := stream.Finish()
-	requireBlockKinds(t, end.Sealed, marksani.CodeBlock, marksani.Paragraph)
+	end.Sealed, end.Tail = content(end.Sealed), content(end.Tail)
+	requireBlockKinds(t, end.Sealed, marksani.Diagram, marksani.Paragraph)
 	requireBlockKinds(t, end.Tail)
 	figure := end.Sealed[0]
+	requireSealedDiagram(t, figure, string(stream.retained[figure.Span.Start:figure.Span.End]), diagram+rest+closeLine)
+}
+
+func requireSealedDiagram(t *testing.T, figure marksani.Block, copied, want string) {
+	t.Helper()
 	if figure.Fence != marksani.ClosedFence || figure.Language != "d2" {
 		t.Fatalf("sealed figure lost its identity: %+v", figure)
 	}
-	if raw := string(stream.Source()[figure.Span.Start:figure.Span.End]); raw != diagram+rest+closeLine {
-		t.Fatalf("copy included the following paragraph or lost authored bytes: %q", raw)
+	if !diagnosed(figure, marksani.ReasonEngineAbsent) {
+		t.Fatalf("a diagram without an engine needs its reason: %+v", figure)
+	}
+	if copied != want {
+		t.Fatalf("copy included the following paragraph or lost authored bytes: %q", copied)
 	}
 }
 
@@ -148,7 +156,7 @@ func layoutLinks(blocks []marksani.Block, columns int) map[glyphPosition]*linkTa
 
 func TestBlocksKeepLinkSelectionAfterReflow(t *testing.T) {
 	const source = walkHeading + walkItem + walkDefinition
-	document := marksani.Blocks([]byte(source))
+	document := blocksOf(t, []byte(source))
 	for _, view := range []struct {
 		columns int
 		points  []glyphPosition
@@ -173,8 +181,8 @@ func TestBlocksKeepLinkSelectionAfterReflow(t *testing.T) {
 }
 
 func TestAdjacentLinksRetainDistinctSelections(t *testing.T) {
-	adjacent := marksani.Blocks([]byte("[a](https://a.org)[b](https://a.org)"))
-	grouped := marksani.Blocks([]byte("[**a**b](https://a.org)"))
+	adjacent := blocksOf(t, []byte("[a](https://a.org)[b](https://a.org)"))
+	grouped := blocksOf(t, []byte("[**a**b](https://a.org)"))
 	for _, columns := range []int{1, 8} {
 		first, second := glyphPosition{}, glyphPosition{1 / columns, 1 % columns}
 		hits := layoutLinks(adjacent, columns)

@@ -10,7 +10,7 @@ import (
 func TestTransformedBlocksKeepSourceOrder(t *testing.T) {
 	for _, raw := range []string{"foo\nA | B\n-- | --\n===\n", "foo\nA | B\n-- | --\n---\n", "foo\r\nA | B\r\n-- | --\r\n===\r\n"} {
 		src := "# Before\n\n" + raw
-		blocks := marksani.Blocks([]byte(src))
+		blocks := blocksOf(t, []byte(src))
 		checkBlockRanges(t, blocks, marksani.Span{End: len(src)})
 		if len(blocks) < 2 || blocks[0].Kind != marksani.Heading || blocks[1].Span.Start != strings.Index(src, "foo") {
 			t.Fatalf("lost ordered content after the first heading: %+v", blocks)
@@ -27,7 +27,7 @@ func TestTransformedBlocksExcludePrecedingContainer(t *testing.T) {
 		prefix := container + "\n"
 		for _, ending := range []string{"===\n", "---\n"} {
 			src := prefix + "foo\nA | B\n-- | --\n" + ending + "# After\n"
-			blocks := marksani.Blocks([]byte(src))
+			blocks := blocksOf(t, []byte(src))
 			checkBlockRanges(t, blocks, marksani.Span{End: len(src)})
 			if len(blocks) < 3 || blocks[0].Span.End != len(container) || blocks[1].Span.Start != len(prefix) || blocks[len(blocks)-1].Kind != marksani.Heading || projectedText(blocks[len(blocks)-1]) != "After" {
 				t.Fatalf("transformed source crossed the neighbouring selections for %q: %+v", src, blocks)
@@ -48,7 +48,7 @@ func TestLiteralSelectionRespectsContainerEdges(t *testing.T) {
 		{marksani.Quote, "> > ", "  foo\n> > A | B\n> > -- | --\n> > ===\n", ">\n> # outer\n"},
 	} {
 		src := tc.prefix + tc.body + tc.suffix
-		blocks := marksani.Blocks([]byte(src))
+		blocks := blocksOf(t, []byte(src))
 		checkBlockRanges(t, blocks, marksani.Span{End: len(src)})
 		requireBlockKinds(t, blocks, tc.root)
 		if len(blocks[0].Children) == 0 {
@@ -70,9 +70,9 @@ func TestLiteralSelectionRespectsContainerEdges(t *testing.T) {
 
 func TestBlankCodeLinesKeepBothCRLFBytes(t *testing.T) {
 	for _, src := range []string{"    a\r\n\r\n    b\r\n", "    a\r\n\r\n\r\n    b\r\n"} {
-		var s marksani.BlockStream
+		var s delivery
 		feedBlocks(t, &s, []byte(src))
-		for _, doc := range [][]marksani.Block{marksani.Blocks([]byte(src)), s.Preview().Tail, s.Finish().Sealed} {
+		for _, doc := range [][]marksani.Block{blocksOf(t, []byte(src)), s.Preview().Tail, s.Finish().Sealed} {
 			requireBlockKinds(t, doc, marksani.CodeBlock)
 			var raw strings.Builder
 			for _, run := range doc[0].Runs {
@@ -122,11 +122,11 @@ func TestLiteralSelectionOwnsIndentAfterContainerMarkers(t *testing.T) {
 
 func checkLiteralIndent(t *testing.T, src, want string) {
 	t.Helper()
-	var stream marksani.BlockStream
+	var stream delivery
 	split := strings.Index(src, "foo")
 	feedBlocks(t, &stream, []byte(src[:split]))
 	feedBlocks(t, &stream, []byte(src[split:]))
-	for _, doc := range [][]marksani.Block{marksani.Blocks([]byte(src)), stream.Preview().Tail, stream.Finish().Sealed} {
+	for _, doc := range [][]marksani.Block{blocksOf(t, []byte(src)), stream.Preview().Tail, stream.Finish().Sealed} {
 		checkBlockRanges(t, doc, marksani.Span{End: len(src)})
 		for len(doc) > 0 && len(doc[len(doc)-1].Children) > 0 {
 			doc = doc[len(doc)-1].Children

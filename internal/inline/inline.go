@@ -44,8 +44,8 @@ func (delimiters) Parse(_ ast.Node, block text.Reader, pc parser.Context) ast.No
 	if mark == '~' && n != 2 {
 		return ast.NewText(value)
 	}
-	left := preceding(block.Source()[:segment.Start], before)
-	open, closeRun := flanks(left, after), flanks(after, left)
+	left := Neighbor(block.Source()[:segment.Start], before)
+	open, closeRun := Flanks(left, after), Flanks(after, left)
 	if !open && !closeRun {
 		return ast.NewText(value)
 	}
@@ -55,7 +55,7 @@ func (delimiters) Parse(_ ast.Node, block text.Reader, pc parser.Context) ast.No
 	return node
 }
 
-func preceding(prefix []byte, r rune) rune {
+func Neighbor(prefix []byte, r rune) rune {
 	if r >= 0xe0100 && r <= 0xe01ef {
 		return '漢'
 	}
@@ -69,14 +69,14 @@ func preceding(prefix []byte, r rune) rune {
 	return base
 }
 
-func flanks(outside, inside rune) bool {
+func Flanks(outside, inside rune) bool {
 	if util.IsSpaceRune(inside) {
 		return false
 	}
-	return !util.IsPunctRune(inside) || util.IsSpaceRune(outside) || util.IsPunctRune(outside) || cjk(outside) || cjk(inside)
+	return !util.IsPunctRune(inside) || util.IsSpaceRune(outside) || util.IsPunctRune(outside) || CJK(outside) || CJK(inside)
 }
 
-func cjk(r rune) bool {
+func CJK(r rune) bool {
 	if r < 0x1100 {
 		return false
 	}

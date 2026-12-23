@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"strings"
 
 	"github.com/d2lang/d2/d2graph"
 	"github.com/d2lang/d2/d2layouts/d2dagrelayout"
@@ -27,7 +28,7 @@ func (Engine) SVG(ctx context.Context, source []byte) ([]byte, error) {
 		FS:        deniedFS{},
 		Logger:    slog.New(slog.DiscardHandler),
 		LayoutResolver: func(name string) (d2graph.LayoutGraph, error) {
-			if name != "dagre" {
+			if !strings.EqualFold(name, "dagre") {
 				return nil, fmt.Errorf("unsupported D2 layout engine %q", name)
 			}
 			return d2dagrelayout.DefaultLayout, nil

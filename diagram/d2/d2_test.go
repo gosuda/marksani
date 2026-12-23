@@ -54,17 +54,15 @@ func TestUnsupportedBoards(t *testing.T) {
 }
 
 func TestLayoutSelection(t *testing.T) {
-	for _, name := range []string{"dagre", "elk"} {
+	for _, name := range []string{"dagre", "Dagre", "dAgRe"} {
 		source := "vars.d2-config.layout-engine: " + name + "\na -> b"
 		svg, err := (Engine{}).SVG(t.Context(), []byte(source))
-		if name == "dagre" {
-			if err != nil || len(svg) == 0 {
-				t.Fatalf("expected dagre output, got %d bytes, err %v", len(svg), err)
-			}
-			continue
+		if err != nil || !bytes.HasPrefix(svg, []byte("<svg ")) {
+			t.Fatalf("expected SVG for %q, got %d bytes, err %v", name, len(svg), err)
 		}
-		if svg != nil || err == nil || !strings.Contains(err.Error(), `unsupported D2 layout engine "elk"`) {
-			t.Fatalf("expected elk denial, got %d bytes, err %v", len(svg), err)
-		}
+	}
+	svg, err := (Engine{}).SVG(t.Context(), []byte("vars.d2-config.layout-engine: elk\na -> b"))
+	if svg != nil || err == nil || !strings.Contains(err.Error(), `unsupported D2 layout engine "elk"`) {
+		t.Fatalf("expected elk denial, got %d bytes, err %v", len(svg), err)
 	}
 }

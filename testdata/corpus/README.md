@@ -54,18 +54,16 @@ semantic comparison.
 | Healing | Excluded because these trees describe a provisional repair stage. The default preview and final result can both differ from a healing tree. |
 
 The block comparison includes heading levels, list starts, task state,
-code language, hard breaks, inline styles and image labels. It ignores
-raw markup and link destinations because the output policies differ.
+code language, hard breaks, inline styles and image labels. Raw markup
+counts as the source that is shown. It ignores link destinations because
+the output policies differ.
 It combines adjacent text runs with the same style, accounts for tight
 list paragraphs and restores the reference newline in unfinished code.
-
-For supported rows with reference HTML, the test also compares final HTML
-after adapting void tags and table alignment spelling. It excludes this
-comparison for authored raw HTML, which Marksani disables. Original
-examples have no reference HTML.
 
 ## Reference data and regeneration
 
 The CommonMark and GFM JSONL files, including their adapted trees, are separately licensed test data under CC BY-SA 4.0. See [NOTICE](NOTICE) for the pinned inputs, attribution, changes and licence text. The other families are original Apache-2.0 examples.
+
+`just gates` scans the module zip for licences. Every `*.jsonl` or font file needs an entry in the nearest NOTICE: a paragraph that names the file, credits its maker with a copyright line or the word original, and names one of Apache-2.0, CC-BY-SA-4.0 or OFL-1.1. A licence other than Apache-2.0 keeps its file under `testdata` and its full text in `LICENSES/<identifier>.txt` beside the NOTICE.
 
 From the repository root run `go run ./internal/corpus/cmd/convert`. The command downloads both pinned inputs, verifies their SHA-256 digests and regenerates the two files. Run `git diff --exit-code -- testdata/corpus` to check for drift. Only the pinned CommonMark examples use example numbers to distinguish authored HTML from generated tags.

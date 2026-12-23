@@ -278,6 +278,38 @@ func ruleOfThickness(t *testing.T, out *Layout, thickness float32) Rule {
 	return Rule{}
 }
 
+func TestExportCapsAtThePlanBoundary(t *testing.T) {
+	if MaxExportPixels != 4_000_000 {
+		t.Fatalf("MaxExportPixels = %d, want %d", MaxExportPixels, 4_000_000)
+	}
+	if MaxExportBytes != 16<<20 {
+		t.Fatalf("MaxExportBytes = %d, want %d (16 MiB)", MaxExportBytes, 16<<20)
+	}
+	if !strings.Contains(errExportTooLarge.Error(), "16 MiB") {
+		t.Fatalf("errExportTooLarge = %q, want it to mention 16 MiB", errExportTooLarge)
+	}
+	for _, tt := range []struct {
+		width, height float32
+		refused       bool
+	}{
+		{2000, 1999.5, false},
+		{2000, 2000, false},
+		{2000, 2000.2, true},
+		{2000.2, 2000, true},
+	} {
+		bounds, err := exportBounds(tt.width, tt.height)
+		if tt.refused {
+			if err == nil {
+				t.Errorf("exportBounds(%v, %v) = %v, want refusal over %d pixels", tt.width, tt.height, bounds, MaxExportPixels)
+			}
+			continue
+		}
+		if err != nil || bounds != image.Rect(0, 0, 2000, 2000) {
+			t.Errorf("exportBounds(%v, %v) = %v, %v, want %v", tt.width, tt.height, bounds, err, image.Rect(0, 0, 2000, 2000))
+		}
+	}
+}
+
 func TestPNGExportRefusesUnboundedRasters(t *testing.T) {
 	out := render(t, `a+b`, false)
 	for _, scale := range []float32{0, -1, float32(stdmath.NaN()), float32(stdmath.Inf(1)), 1e4} {

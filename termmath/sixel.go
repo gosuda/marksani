@@ -64,12 +64,12 @@ func (c Capability) sixel(src *image.RGBA) (string, error) {
 		}
 		band(src, src.Rect.Min.Y+offset, planes)
 		writePlanes(&buf, planes)
-		if buf.Len() > maxBytes {
+		if buf.Len() > MaxPlacementBytes {
 			return "", ErrSize
 		}
 	}
 	buf.WriteString(st)
-	if buf.Len() > maxBytes {
+	if buf.Len() > MaxPlacementBytes {
 		return "", ErrSize
 	}
 	return buf.String(), nil

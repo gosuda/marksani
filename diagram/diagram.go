@@ -9,9 +9,15 @@ import (
 )
 
 const (
+	// MaxSourceBytes is the longest diagram source that Render passes to an engine.
 	MaxSourceBytes = 16 << 10
-	MaxSVGBytes    = 16 << 20
-	Timeout        = 2 * time.Second
+	// MaxSVGBytes is the longest SVG that Render accepts from an engine.
+	MaxSVGBytes = 16 << 20
+	// MaxD2SourceBytes is the longest D2 source that Render passes to the D2
+	// engine. It divides MaxSVGBytes by 2,048 SVG bytes per source byte.
+	MaxD2SourceBytes = MaxSVGBytes / 2048
+	// Timeout is how long Render waits for an engine.
+	Timeout = 2 * time.Second
 )
 
 var (
@@ -65,7 +71,7 @@ func (r Renderer) Render(ctx context.Context, fence Fence) (Figure, error) {
 	var engine Engine
 	switch fence.Language {
 	case "d2":
-		if len(fence.Source) > MaxSVGBytes/2048 {
+		if len(fence.Source) > MaxD2SourceBytes {
 			return Figure{}, &LiteralError{fence.Source, ErrSourceLimit}
 		}
 		engine = r.D2

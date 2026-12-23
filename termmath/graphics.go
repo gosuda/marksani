@@ -11,9 +11,16 @@ import (
 )
 
 const (
-	maxBytes = 4 << 20
-	chunk    = 4096
-	st       = "\x1b\\"
+	// MaxPlacementBytes is the longest escape sequence that a Placement carries.
+	MaxPlacementBytes = 4 << 20
+	// MaxImageSide is the widest or tallest image in pixels that can be placed.
+	MaxImageSide = 16384
+	// MaxImagePixels is the largest image area in pixels that can be placed.
+	MaxImagePixels = 2_000_000
+	// MaxPlacementRows is the tallest placement in terminal rows.
+	MaxPlacementRows = 4096
+	chunk            = 4096
+	st               = "\x1b\\"
 )
 
 var (
@@ -27,7 +34,7 @@ type Placement struct {
 }
 
 func validSize(size image.Point) bool {
-	return size.X > 0 && size.Y > 0 && size.X <= 16384 && size.Y <= 16384 && size.X <= 2_000_000/size.Y
+	return size.X > 0 && size.Y > 0 && size.X <= MaxImageSide && size.Y <= MaxImageSide && size.X <= MaxImagePixels/size.Y
 }
 
 func (c Capability) footprint(size, available image.Point) (image.Point, error) {
@@ -38,7 +45,7 @@ func (c Capability) footprint(size, available image.Point) (image.Point, error) 
 		return image.Point{}, ErrSize
 	}
 	cells := image.Pt(1+(size.X-1)/c.cell.X, 1+(size.Y-1)/c.cell.Y)
-	if cells.X > available.X || cells.Y > available.Y || cells.Y > 4096 {
+	if cells.X > available.X || cells.Y > available.Y || cells.Y > MaxPlacementRows {
 		return image.Point{}, ErrSize
 	}
 	return cells, nil
@@ -73,7 +80,7 @@ func (c Capability) Encode(src *image.RGBA, available image.Point, id uint32) (P
 func (c Capability) passthrough(data string) (string, error) {
 	const prefix = "\x1bPtmux;"
 	n := len(prefix) + len(data) + strings.Count(data, "\x1b") + len(st)
-	if n > min(maxBytes, c.tmuxFrameBytes) {
+	if n > min(MaxPlacementBytes, c.tmuxFrameBytes) {
 		return "", ErrSize
 	}
 	var out strings.Builder
@@ -112,7 +119,7 @@ func (c Capability) encode(src *image.RGBA, cells image.Point, id uint32) (strin
 	} else {
 		c.iterm(&out, payload, cells)
 	}
-	if out.Len() == 0 || out.Len() > maxBytes {
+	if out.Len() == 0 || out.Len() > MaxPlacementBytes {
 		return "", ErrSize
 	}
 	return out.String(), nil
@@ -124,7 +131,7 @@ func encodePNG(src *image.RGBA) (string, error) {
 		return "", fmt.Errorf("encode formula: %w", err)
 	}
 	n := base64.StdEncoding.EncodedLen(buf.Len())
-	if n > maxBytes {
+	if n > MaxPlacementBytes {
 		return "", ErrSize
 	}
 	return base64.StdEncoding.EncodeToString(buf.Bytes()), nil

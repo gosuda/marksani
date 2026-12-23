@@ -65,7 +65,7 @@ func roundTrip(t *testing.T, src *image.RGBA, e tm.Environment, response tm.Resp
 	if protocol == tm.Sixel {
 		decoded = decodeSixel(t, wire, src.Rect.Size())
 	} else {
-		decoded = decodePNG(t, wire)
+		decoded = decodePNG(t, wire, image.Pt(17, 5))
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, 129, 67))
 	draw.Draw(dst, dst.Bounds(), decoded, image.Point{}, draw.Src)
@@ -109,10 +109,10 @@ func requireSingleSixel(t *testing.T, raw string) string {
 	return raw
 }
 
-func decodePNG(t *testing.T, s string) image.Image {
+func decodePNG(t *testing.T, s string, cells image.Point) image.Image {
 	var payload strings.Builder
 	if strings.HasPrefix(s, "\x1b_G") {
-		if !strings.HasPrefix(s, "\x1b_Ga=T,f=100,t=d,i=7,p=7,c=17,r=5,C=1,q=2,") {
+		if !strings.HasPrefix(s, "\x1b_Ga=T,f=100,t=d,i=7,p=7,c="+strconv.Itoa(cells.X)+",r="+strconv.Itoa(cells.Y)+",C=1,q=2,") {
 			t.Fatal("kitty geometry")
 		}
 		for frame := range strings.SplitSeq(strings.TrimSuffix(s, "\x1b\\"), "\x1b\\") {

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 var spanType = reflect.TypeFor[Span]()
@@ -395,6 +396,7 @@ func TestInvalidInputIsRefusedWithALocatedDiagnostic(t *testing.T) {
 		{`\newcommand{\x}{1}`, CodeForbidden, Span{0, 11}, `\newcommand`},
 		{`\url{file}`, CodeForbidden, Span{0, 4}, `\url`},
 		{`\input{secret}`, CodeForbidden, Span{0, 6}, `\input`},
+		{`\input{x}`, CodeForbidden, Span{0, 6}, `\input`},
 		{`x\write18{rm}`, CodeForbidden, Span{1, 7}, `\write`},
 		{`\usepackage{amsmath}`, CodeForbidden, Span{0, 11}, `\usepackage`},
 		{`\begin{foo} a \end{foo}`, CodeUnknownCommand, Span{6, 11}, `foo`},
@@ -429,6 +431,10 @@ func TestInvalidInputIsRefusedWithALocatedDiagnostic(t *testing.T) {
 		{"x\x00", CodeSyntax, Span{1, 2}, `control character`},
 		{"x\xff", CodeSyntax, Span{1, 2}, `UTF-8`},
 		{`x\`, CodeSyntax, Span{1, 2}, `backslash`},
+		{"x\\\x1b", CodeUnknownCommand, Span{1, 3}, "\"\\\\\\x1b\""},
+		{"\\\u202e", CodeUnknownCommand, Span{0, 4}, "\"\\\\\\u202e\""},
+		{"\\text{\\\x1b}", CodeUnknownCommand, Span{6, 8}, "\"\\\\\\x1b\""},
+		{"\\text{\\\u2066}", CodeUnknownCommand, Span{6, 10}, "\"\\\\\\u2066\""},
 	}
 	for _, want := range refusals {
 		assertRefusal(t, want)
@@ -449,6 +455,66 @@ func assertRefusal(t *testing.T, want refusal) {
 	}
 }
 
+func TestSourceLimitAtTheFigureBoundary(t *testing.T) {
+	body := `\text{` + strings.Repeat("x", 16<<10-7) + `}`
+	if MaxSourceBytes != 16<<10 {
+		t.Fatalf("MaxSourceBytes = %d, want %d", MaxSourceBytes, 16<<10)
+	}
+	if got := mustParse(t, body).Source; got != body {
+		t.Fatalf("source at the limit changed: got %d bytes, want %d bytes", len(got), len(body))
+	}
+	if drawn := render(t, body, false); drawn.Width <= 0 {
+		t.Fatalf("a formula of 16 KiB draws %v wide, want a positive width", drawn.Width)
+	}
+	for _, prefix := range []string{"", `\input{x}`} {
+		checkOverSourceLimit(t, prefix)
+	}
+}
+
+func checkOverSourceLimit(t *testing.T, prefix string) {
+	t.Helper()
+	over := prefix + `\text{` + strings.Repeat("x", 16<<10+1-len(prefix)-7) + `}`
+	_, err := Parse(over)
+	diagnostic, ok := errors.AsType[*Error](err)
+	if !ok {
+		t.Fatalf("Parse(%d-byte source with prefix %q): error = %v, want *Error", len(over), prefix, err)
+	}
+	wantMessage := fmt.Sprintf("math source has %d bytes; shorten it to at most %d bytes", 16<<10+1, MaxSourceBytes)
+	if diagnostic.Code != CodeSourceLimit || diagnostic.Span != (Span{0, 16<<10 + 1}) || diagnostic.Source != over || diagnostic.Message != wantMessage {
+		t.Errorf("Parse(%d-byte source with prefix %q) = code %d span %v source %d bytes message %q, want code %d span %v the source message %q",
+			len(over), prefix, diagnostic.Code, diagnostic.Span, len(diagnostic.Source), diagnostic.Message, CodeSourceLimit, Span{0, 16<<10 + 1}, wantMessage)
+	}
+}
+
+func TestFractionChildrenKeepTheExactBody(t *testing.T) {
+	const body = " \t\\frac{ a }{b}\n"
+	formula := mustParse(t, body)
+	fraction, ok := formula.Body[0].(*Fraction)
+	if !ok || formula.Source != body || fraction.Range() != (Span{2, len(body) - 1}) {
+		t.Fatalf("Parse(%q) gave %#v with source %q, want one fraction over the exact body", body, formula.Body, formula.Source)
+	}
+	if len(fraction.Numerator) != 1 || len(fraction.Denominator) != 1 {
+		t.Fatalf("fraction has children %v and %v, want a then b", fraction.Numerator, fraction.Denominator)
+	}
+	a, b := fraction.Numerator[0].Range(), fraction.Denominator[0].Range()
+	if body[a.Start:a.End] != "a" || body[b.Start:b.End] != "b" || a.End > b.Start {
+		t.Errorf("fraction children cover %q at %v and %q at %v, want a before b", body[a.Start:a.End], a, body[b.Start:b.End], b)
+	}
+}
+
+func TestDiagnosticsCarryNoControlBytes(t *testing.T) {
+	for _, source := range []string{"x\\\x1b", "\\\u202e", "\\text{\\\x1b}", "\\\n"} {
+		_, err := Parse(source)
+		diagnostic, ok := errors.AsType[*Error](err)
+		if !ok {
+			t.Fatalf("Parse(%q): error = %v, want *Error", source, err)
+		}
+		if i := strings.IndexFunc(diagnostic.Error(), func(r rune) bool { return !unicode.IsPrint(r) }); i >= 0 {
+			t.Errorf("Parse(%q): diagnostic %q contains a non-printable rune at byte %d", source, diagnostic.Error(), i)
+		}
+	}
+}
+
 func matrix(rows, columns int) string {
 	cells := make([]string, columns)
 	for i := range cells {
@@ -466,7 +532,6 @@ func TestDeclaredLimitsAcceptTheBoundAndRefuseBeyondIt(t *testing.T) {
 		name          string
 		atLimit, over string
 	}{
-		{"source", `\text{` + strings.Repeat("x", MaxSourceBytes-7) + `}`, `\text{` + strings.Repeat("x", MaxSourceBytes-6) + `}`},
 		{
 			"nesting", strings.Repeat("{", MaxDepth) + "x" + strings.Repeat("}", MaxDepth),
 			strings.Repeat("{", MaxDepth+1) + "x" + strings.Repeat("}", MaxDepth+1),

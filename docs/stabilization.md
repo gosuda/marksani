@@ -30,11 +30,11 @@ a proposed acceptance criterion. Items 17 and 18 propose more specific
 fallback rules. Items 19 to 37 are follow-up work. Some cover behavior
 that the library already documents.
 
-For every short Markdown example, compare `Render` and `Blocks` with
-independent expected values. Split the input at every byte, including
+For every short Markdown example, compare the blocks a `Stream` delivers
+with independent expected values. Split the input at every byte, including
 between CR and LF. Apply each new `Sealed` slice once, replace `Tail`,
-and compare the final result with the batch result. Require `Source()`
-to return the exact input. Quoted strings use Go escapes.
+and compare the final result with the batch result. Require each `Span`
+to copy the expected bytes of the input. Quoted strings use Go escapes.
 
 ## P1. Fix hangs and incorrect output
 
@@ -390,12 +390,12 @@ or a label must fail the semantic check even if all byte ranges remain valid.
 [Block fuzzing](https://github.com/gosuda/marksani/blob/99099bcafdf2776a2c65126c45de11e2d20fc424/block_stream_test.go#L148-L185) takes two writes and
 one preview before finishing. [The property suite](https://github.com/gosuda/marksani/blob/99099bcafdf2776a2c65126c45de11e2d20fc424/internal/proptest/check_test.go#L20-L58)
 uses a synthetic line renderer. Reuse its deterministic chunk schedules
-on both public streams. Include empty writes, multiple previews without
+on the public stream. Include empty writes, multiple previews without
 writes, skipped previews and multiple seals in one delivery.
 
 Accumulate block deltas and compare against each accepted prefix.
-Track `Through` and `Source()` independently because markup can be
-hidden. For HTML, compare cumulative committed prefixes. Mutate a
+Track `Through` independently of block spans because separators and
+hidden syntax belong to no block. Mutate a
 returned block and ensure later observations remain correct. Prove
 the harness detects a dropped seal and a duplicate seal.
 
@@ -405,7 +405,7 @@ The [D2](https://github.com/gosuda/marksani/blob/99099bcafdf2776a2c65126c45de11e
 [Mermaid](https://github.com/gosuda/marksani/blob/99099bcafdf2776a2c65126c45de11e2d20fc424/diagram/mermaid/mermaid_test.go#L8-L19) tests call the engines
 directly. In the [Linux adapter job](https://github.com/gosuda/marksani/blob/99099bcafdf2776a2c65126c45de11e2d20fc424/.github/workflows/check.yml#L53-L59),
 create a temporary Go workspace with the three local modules and a small
-consumer. Deliver a closed diagram from `BlockStream` to `Renderer`.
+consumer. Deliver a closed diagram from a `Stream` sink to `diagram.Renderer`.
 Require nonempty SVG, finite positive dimensions and one layout per seal.
 Verify an open fence stays in preview before EOF and a refused diagram preserves
 its source. Run overlapping renders under `-race`. Leave the root module

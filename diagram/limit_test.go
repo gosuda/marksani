@@ -21,13 +21,11 @@ func TestLimitAfterCancellation(t *testing.T) {
 			return []byte(`<svg viewBox="0 0 2 3"/>`), nil
 		})
 		shared := Limit(engine, 1)
-		first := Renderer{D2: shared}
-		second := Renderer{D2: shared}
-		cancelBlockedRender(t, first, []byte("initial"))
-		cancelBlockedRender(t, second, []byte("waiting"))
+		cancelBlockedRender(t, "d2", shared, []byte("initial"))
+		cancelBlockedRender(t, "mermaid", shared, []byte("waiting"))
 		close(release)
 		synctest.Wait()
-		got, err := second.Render(t.Context(), Fence{"d2", []byte("next"), true})
+		got, err := renderer("mermaid", shared).Render(t.Context(), fence("mermaid", []byte("next")))
 		if err != nil || got.Width != 2 || got.Height != 3 {
 			t.Fatalf("render after release = %+v, %v", got, err)
 		}
@@ -37,8 +35,9 @@ func TestLimitAfterCancellation(t *testing.T) {
 	})
 }
 
-func cancelBlockedRender(t *testing.T, r Renderer, source []byte) {
+func cancelBlockedRender(t *testing.T, language string, engine Engine, source []byte) {
 	t.Helper()
+	r := renderer(language, engine)
 	ctx, cancel := context.WithCancelCause(t.Context())
 	stop := errors.New("user changed document")
 	done := make(chan struct{})
@@ -46,7 +45,7 @@ func cancelBlockedRender(t *testing.T, r Renderer, source []byte) {
 	var err error
 	go func() {
 		defer close(done)
-		figure, err = r.Render(ctx, Fence{"d2", source, true})
+		figure, err = r.Render(ctx, fence(language, source))
 	}()
 	// Wait until the worker is blocked in SVG or waiting for a slot.
 	synctest.Wait()
@@ -68,17 +67,24 @@ func TestLimitReleasesAfterErrorAndSuccess(t *testing.T) {
 			}
 			return []byte(`<svg viewBox="0 0 2 3"/>`), nil
 		}), 1)
-		r := Renderer{D2: engine}
-		figure, err := r.Render(t.Context(), Fence{"d2", nil, true})
-		checkLiteral(t, figure, err, nil, refusal)
-		if errors.Is(err, ErrInvalidSVG) {
-			t.Error("engine error classified as malformed SVG")
-		}
-		for range 2 {
-			got, err := r.Render(t.Context(), Fence{"d2", []byte("a"), true})
-			if err != nil || !bytes.Contains(got.SVG, []byte("viewBox")) {
-				t.Fatalf("expected successful render, got %v", err)
-			}
+		for _, language := range languages {
+			checkReleases(t, language, engine, refusal)
 		}
 	})
+}
+
+func checkReleases(t *testing.T, language string, engine Engine, refusal error) {
+	t.Helper()
+	r := renderer(language, engine)
+	figure, err := r.Render(t.Context(), fence(language, nil))
+	checkLiteral(t, figure, err, nil, refusal)
+	if errors.Is(err, ErrInvalidSVG) {
+		t.Error("engine error classified as malformed SVG")
+	}
+	for range 2 {
+		got, err := r.Render(t.Context(), fence(language, []byte("a")))
+		if err != nil || !bytes.Contains(got.SVG, []byte("viewBox")) {
+			t.Fatalf("expected successful render, got %v", err)
+		}
+	}
 }

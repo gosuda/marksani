@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	MaxExportPixels = 32_000_000
-	MaxExportBytes  = 256 << 20
+	MaxExportPixels = 4_000_000
+	MaxExportBytes  = 16 << 20
 	rasterTile      = 256
 )
 

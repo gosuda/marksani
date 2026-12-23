@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	MaxSourceBytes = 64 << 10
+	MaxSourceBytes = 16 << 10
 	MaxDepth       = 64
 	MaxNodes       = 10_000
 	MaxRows        = 256
@@ -29,6 +29,7 @@ const (
 	CodeUnknownCommand
 	CodeForbidden
 	CodeLimit
+	CodeSourceLimit
 )
 
 type Error struct {
@@ -91,7 +92,7 @@ func Parse(source string) (*Formula, error) {
 
 func parse(source string) (*Formula, error) {
 	if len(source) > MaxSourceBytes {
-		return nil, failure(CodeLimit, Span{0, len(source)}, "math source has %d bytes; shorten it to at most %d bytes", len(source), MaxSourceBytes)
+		return nil, failure(CodeSourceLimit, Span{0, len(source)}, "math source has %d bytes; shorten it to at most %d bytes", len(source), MaxSourceBytes)
 	}
 	if !utf8.ValidString(source) {
 		at := firstInvalidByte(source)
@@ -202,6 +203,16 @@ func (p *parser) lexCommand(at int) (token, error) {
 
 func isASCIILetter(b byte) bool {
 	return 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
+}
+
+func shown(name string) string {
+	command := "\\" + name
+	for _, r := range command {
+		if !unicode.IsPrint(r) {
+			return strconv.Quote(command)
+		}
+	}
+	return command
 }
 
 func isDigitRune(r rune) bool {
@@ -541,7 +552,7 @@ func (p *parser) command(tok token) (Node, error) {
 		if tok.name == "\\" {
 			return nil, p.unexpected(tok)
 		}
-		return nil, failure(CodeUnknownCommand, tok.span, "unknown command \\%s; remove it or use a supported command", tok.name)
+		return nil, failure(CodeUnknownCommand, tok.span, "unknown command %s; remove it or use a supported command", shown(tok.name))
 	}
 	p.advance(tok)
 	return commandHandlers[entry.kind](p, tok, entry)
@@ -967,7 +978,7 @@ func (s *textScan) escape(span Span) error {
 			_, size := utf8.DecodeRuneInString(s.src[s.at:])
 			end += size
 		}
-		return failure(CodeUnknownCommand, Span{span.Start, end}, "command \\%s is not supported inside text", s.src[s.at:end])
+		return failure(CodeUnknownCommand, Span{span.Start, end}, "command %s is not supported inside text", shown(s.src[s.at:end]))
 	}
 	s.at++
 	s.write(r)

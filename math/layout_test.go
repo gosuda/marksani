@@ -526,7 +526,7 @@ func TestEveryProductionLaysOutInBothStyles(t *testing.T) {
 }
 
 func TestLayoutRefusesBeyondTheDrawingBudget(t *testing.T) {
-	source := `\left(\begin{matrix}` + strings.Repeat(`1\\`, MaxRows-1) + `1\end{matrix}` + strings.Repeat(`\middle(`, 5000) + `\right)`
+	source := `\left(\begin{matrix}` + strings.Repeat(`1\\`, MaxRows-1) + `1\end{matrix}` + strings.Repeat(`\middle(`, 600) + `\right)`
 	start := time.Now()
 	_, err := testFont(t).Layout(mustParse(t, source), Options{Size: em, Text: halfEmText{}})
 	if !errors.Is(err, errLayoutBudget) {

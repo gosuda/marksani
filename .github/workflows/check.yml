@@ -50,7 +50,8 @@ jobs:
         with:
           version: v2.16.0
           install-only: true
-      - run: just check
+      - name: Standalone checks with the dependency, licence and replace gates
+        run: just check
       - name: Test optional diagram engines
         if: runner.os == 'Linux'
         shell: bash

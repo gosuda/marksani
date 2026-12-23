@@ -1,6 +1,7 @@
 package marksani_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -9,7 +10,7 @@ import (
 
 func projectedBlocks(t *testing.T, src string, kinds ...marksani.BlockKind) []marksani.Block {
 	t.Helper()
-	blocks := marksani.Blocks([]byte(src))
+	blocks := blocksOf(t, []byte(src))
 	requireBlockKinds(t, blocks, kinds...)
 	checkBlockRanges(t, blocks, marksani.Span{End: len(src)})
 	return blocks
@@ -54,8 +55,8 @@ func projectedText(block marksani.Block) string {
 
 func TestBlocksKeepHeadingAndRuleSyntaxWithoutSeparatorLines(t *testing.T) {
 	const src = "## 雪 ##\r\n\r\nname\n===\n\n***\n\n<div>hidden</div>\n\nend"
-	blocks := projectedBlocks(t, src, marksani.Heading, marksani.Heading, marksani.Rule, marksani.Paragraph)
-	for i, raw := range []string{"## 雪 ##\r\n", "name\n===\n", "***\n", "end"} {
+	blocks := projectedBlocks(t, src, marksani.Heading, marksani.Heading, marksani.Rule, marksani.Literal, marksani.Paragraph)
+	for i, raw := range []string{"## 雪 ##\r\n", "name\n===\n", "***\n", "<div>hidden</div>\n", "end"} {
 		s := blocks[i].Span
 		if got := src[s.Start:s.End]; got != raw {
 			t.Errorf("block %d owns %q, want %q", i, got, raw)
@@ -66,12 +67,58 @@ func TestBlocksKeepHeadingAndRuleSyntaxWithoutSeparatorLines(t *testing.T) {
 	}
 }
 
+func copiedKinds(t *testing.T, src string, blocks []marksani.Block) (string, []string) {
+	t.Helper()
+	var names, copies []string
+	for _, block := range blocks {
+		name := string(block.Kind)
+		for _, run := range block.Runs {
+			raw := src[run.Span.Start:run.Span.End]
+			copies = append(copies, raw)
+			if want := strings.ReplaceAll(raw, "\r\n", "\n"); run.Text != want {
+				t.Errorf("%q shows %q for source %q", src, run.Text, raw)
+			}
+		}
+		if len(block.Children) != 0 {
+			inner, nested := copiedKinds(t, src, block.Children)
+			name += "(" + inner + ")"
+			copies = append(copies, nested...)
+		}
+		names = append(names, name)
+	}
+	return strings.Join(names, " "), copies
+}
+
+func TestRawHTMLStaysReadableAndCopiesWhole(t *testing.T) {
+	for _, test := range []struct {
+		src     string
+		outline string
+		copies  []string
+	}{
+		{"<div align=\"center\">**bold** text</div>\n\n", "literal", []string{"<div align=\"center\">**bold** text</div>\n"}},
+		{"<div>\r\n**bold** &amp;\r\n</div>\r\n\r\nafter", "literal paragraph", []string{"<div>\r\n**bold** &amp;\r\n</div>\r\n", "after"}},
+		{"  <!-- c\n\n  d -->\n", "literal", []string{"  <!-- c\n\n  d -->\n"}},
+		{"> <div>\n> text\n\n", "quote(literal)", []string{"<div>\n", "text\n"}},
+		{"- <pre>\n  x\n", "unordered_list(list_item(literal))", []string{"<pre>\n", "x\n"}},
+		{"a <b>c</b> <br/>", "paragraph", []string{"a ", "<b>", "c", "</b>", " ", "<br/>"}},
+		{"> a <!-- x\n> y --> z", "quote(paragraph)", []string{"a ", "<!-- x\n", "y -->", " z"}},
+	} {
+		got, copies := copiedKinds(t, test.src, blocksOf(t, []byte(test.src)))
+		if got != test.outline || !slices.Equal(copies, test.copies) {
+			t.Errorf("%q = %s copying %q, want %s copying %q", test.src, got, copies, test.outline, test.copies)
+		}
+		for cut := range len(test.src) {
+			checkBlockSplit(t, []byte(test.src), cut)
+		}
+	}
+}
+
 func TestBlocksKeepQuotedTasksWithTheirOwnListItems(t *testing.T) {
 	const src = "> 0. [x] outer\r\n>    - [ ] inner\r\n>    - plain\r\n> 1. next\r\n"
 	quote := projectedBlocks(t, src, marksani.Quote)[0]
 	requireBlockKinds(t, quote.Children, marksani.OrderedList)
 	list := quote.Children[0]
-	if list.Start != 0 || !list.Tight || list.Span.Start != 2 {
+	if list.StartNumber != 0 || !list.Tight || list.Span.Start != 2 {
 		t.Fatalf("quoted zero-based list: %+v", list)
 	}
 	requireBlockKinds(t, list.Children, marksani.ListItem, marksani.ListItem)
@@ -91,7 +138,7 @@ func TestBlocksKeepQuotedTasksWithTheirOwnListItems(t *testing.T) {
 
 func TestBlocksPreserveLooseStartsAndEmptyItems(t *testing.T) {
 	blocks := projectedBlocks(t, "7. one\n\n8. two\n\n+\n+ item\n+", marksani.OrderedList, marksani.UnorderedList)
-	if blocks[0].Start != 7 || blocks[0].Tight {
+	if blocks[0].StartNumber != 7 || blocks[0].Tight {
 		t.Fatalf("loose list: %+v", blocks[0])
 	}
 	items := blocks[1].Children

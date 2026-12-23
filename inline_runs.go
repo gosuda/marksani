@@ -3,121 +3,184 @@ package marksani
 import (
 	"bytes"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/yuin/goldmark/v2/ast"
-	extast "github.com/yuin/goldmark/v2/extension/ast"
-	"github.com/yuin/goldmark/v2/parser"
 	"github.com/yuin/goldmark/v2/text"
 	"github.com/yuin/goldmark/v2/util"
+
+	"github.com/gosuda/marksani/internal/block"
+	"github.com/gosuda/marksani/internal/heal"
 )
 
-const tableCodeSource = "marksani-source"
-
-type tableCodeParser struct {
-	parser.InlineParser
+type runBuilder struct {
+	p      *projection
+	doubts []block.Span
+	cell   bool
+	runs   []Run
 }
 
-func (p tableCodeParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
-	node := p.InlineParser.Parse(parent, block, pc)
-	if code, ok := node.(*ast.CodeSpan); ok && parent.Kind() == extast.KindTableCell {
-		code.SetAttribute(tableCodeSource, text.NewMultiLineValueFromIndex(code.Value.Index(), text.IdentityDecoder))
+type decoration struct {
+	style     Style
+	link      string
+	title     string
+	linkStart int
+	grade     Grade
+	reason    Reason
+}
+
+func (p *projection) inlines(node ast.Node) []Run {
+	return p.proseRuns(heal.Inline(p.m, p.src, node))
+}
+
+func (p *projection) proseRuns(reading heal.Reading) []Run {
+	b := runBuilder{p: p}
+	return b.collect(reading)
+}
+
+func (p *projection) tableRuns(reading heal.Reading) []Run {
+	b := runBuilder{p: p, cell: true}
+	return b.collect(reading)
+}
+
+func (b *runBuilder) collect(reading heal.Reading) []Run {
+	for _, e := range reading.Edits {
+		if e.Rule == heal.RuleStop {
+			b.doubts = append(b.doubts, e.Input)
+		}
 	}
-	return node
-}
-
-type inlineBuilder struct {
-	projection
-	runs []Run
-}
-
-func (p projection) inlines(parent ast.Node) []Run {
-	b := inlineBuilder{projection: p}
-	b.children(parent, Run{})
+	slices.SortFunc(b.doubts, func(x, y block.Span) int { return x.Start - y.Start })
+	b.values(reading.Values, decoration{})
 	return b.runs
 }
 
-func (b *inlineBuilder) children(parent ast.Node, run Run) {
-	switch n := parent.(type) {
-	case *ast.Strong:
-		run.Style |= Strong
-	case *ast.Emphasis:
-		run.Style |= Emphasis
-	case *extast.Strikethrough:
-		run.Style |= Strike
-	case *ast.Link:
-		run = b.link(run, n.Destination.Value(b.src), n.Pos())
-		run.Title = displayText(n.Title.Value(b.src))
-	}
-	for child := parent.FirstChild(); child != nil; child = child.NextSibling() {
-		b.node(child, run)
+func (b *runBuilder) values(values []heal.Value, d decoration) {
+	for _, v := range values {
+		b.value(v, d.repaired(v))
 	}
 }
 
-func (b *inlineBuilder) node(node ast.Node, run Run) {
-	switch n := node.(type) {
-	case *ast.Text:
-		b.textRuns(n, run)
-	case *ast.CodeSpan:
-		value, source := b.inlineCode(n)
-		b.add(run, InlineCode, value, source)
-	case *ast.AutoLink:
-		run = b.link(run, n.Destination.Value(b.src), n.Pos())
-		b.add(run, Text, n.Label.Value(b.src), n.Label.Index())
-	case *ast.Image:
-		run.ImageURL = inlineTarget(n.Destination.Value(b.src))
-		if !n.Title.IsEmpty() {
-			run.Title = displayText(n.Title.Value(b.src))
-		}
-		var alt strings.Builder
-		start := n.Pos() + len("![")
-		end := b.writeAlt(&alt, n, start)
-		end += bytes.IndexByte(b.src[end:], ']')
-		b.add(run, Image, alt.String(), text.NewIndex(start, end))
-	default:
-		b.children(node, run)
+func (d decoration) repaired(v heal.Value) decoration {
+	if v.Grade <= heal.Exact {
+		return d
+	}
+	if grade := Grade(v.Grade - heal.Exact); grade >= d.grade {
+		d.grade, d.reason = grade, ruleReasons[v.Rule]
+	}
+	return d
+}
+
+var ruleReasons = map[heal.Rule]Reason{
+	heal.RuleCode:     ReasonUnclosedCode,
+	heal.RuleEmphasis: ReasonUnclosedEmphasis,
+	heal.RuleLink:     ReasonIncompleteLink,
+	heal.RuleMath:     ReasonUnclosedFormula,
+}
+
+var styles = map[heal.Kind]Style{heal.Emphasis: Emphasis, heal.Strong: Strong, heal.Strike: Strike}
+
+func (b *runBuilder) value(v heal.Value, d decoration) {
+	switch v.Kind {
+	case heal.Text:
+		b.textValue(v, d)
+	case heal.Code:
+		b.code(v, d)
+	case heal.Emphasis, heal.Strong, heal.Strike:
+		b.styled(v, d)
+	case heal.Link:
+		b.link(v, d)
+	case heal.Autolink:
+		b.autolink(v, d)
+	case heal.Image:
+		b.image(v, d)
+	case heal.Formula:
+		b.formula(v, d)
+	case heal.HTML:
+		b.raw(v, d)
 	}
 }
 
-func (b *inlineBuilder) add(run Run, kind RunKind, value string, source text.Index) {
-	run.Kind = kind
-	run.Text = displayText(value)
-	run.Span = b.span(source.Start, source.Stop)
-	b.runs = append(b.runs, run)
+func (b *runBuilder) styled(v heal.Value, d decoration) {
+	d.style |= styles[v.Kind]
+	b.values(v.Children, d)
 }
 
-func (b *inlineBuilder) textRuns(n *ast.Text, run Run) {
-	index := n.Value.Index()
-	start := index.Start
-	for i := start; i < index.Stop; i++ {
-		if b.src[i] != '&' && b.src[i] != '\\' {
+func (b *runBuilder) link(v heal.Value, d decoration) {
+	d = b.linked(d, v)
+	d.title = displayText(v.Title)
+	b.values(v.Children, d)
+}
+
+func (b *runBuilder) raw(v heal.Value, d decoration) {
+	for _, piece := range v.Body {
+		b.add(d, Text, string(b.p.src[piece.Start:piece.End]), piece)
+	}
+}
+
+func (b *runBuilder) add(d decoration, kind RunKind, value string, at block.Span) {
+	b.runs = append(b.runs, Run{
+		Kind: kind, Span: b.p.span(at.Start, at.End), Text: displayText(value),
+		Style: d.style, Link: d.link, Title: d.title, LinkStart: d.linkStart, Grade: d.grade, Reason: d.reason,
+	})
+}
+
+func (b *runBuilder) textValue(v heal.Value, d decoration) {
+	for _, piece := range v.Body {
+		b.doubted(piece, d)
+	}
+	if v.Break == 0 {
+		return
+	}
+	kind := SoftBreak
+	if v.Break == heal.HardBreak {
+		kind = HardBreak
+	}
+	end := v.Input.End + bytes.IndexByte(b.p.src[v.Input.End:], '\n') + 1
+	b.add(d, kind, "\n", block.Span{Start: v.Input.End, End: end})
+}
+
+func (b *runBuilder) doubted(piece block.Span, d decoration) {
+	unsure := d
+	unsure.grade, unsure.reason = Unsure, ReasonAmbiguous
+	at := piece.Start
+	i, _ := slices.BinarySearchFunc(b.doubts, at, func(s block.Span, at int) int { return s.End - at - 1 })
+	for ; i < len(b.doubts) && b.doubts[i].Start < piece.End; i++ {
+		from, to := max(b.doubts[i].Start, at), min(b.doubts[i].End, piece.End)
+		if from >= to {
 			continue
 		}
-		decoded, width := inlineUnit(b.src[i:index.Stop])
+		b.decoded(d, block.Span{Start: at, End: from})
+		b.decoded(unsure, block.Span{Start: from, End: to})
+		at = to
+	}
+	b.decoded(d, block.Span{Start: at, End: piece.End})
+}
+
+func (b *runBuilder) decoded(d decoration, piece block.Span) {
+	src := b.p.src
+	start := piece.Start
+	for i := start; i < piece.End; i++ {
+		if src[i] != '&' && src[i] != '\\' {
+			continue
+		}
+		decoded, width := inlineUnit(src[i:piece.End])
 		if width == 0 {
 			continue
 		}
-		b.literal(run, start, i)
+		b.literal(d, block.Span{Start: start, End: i})
 		start = i + width
-		b.add(run, Text, decoded, text.NewIndex(i, start))
+		b.add(d, Text, decoded, block.Span{Start: i, End: start})
 		i = start - 1
 	}
-	b.literal(run, start, index.Stop)
-	if n.SoftLineBreak() || n.HardLineBreak() {
-		kind := SoftBreak
-		if n.HardLineBreak() {
-			kind = HardBreak
-		}
-		end := index.Stop + bytes.IndexByte(b.src[index.Stop:], '\n') + 1
-		b.add(run, kind, "\n", text.NewIndex(index.Stop, end))
-	}
+	b.literal(d, block.Span{Start: start, End: piece.End})
 }
 
-func (b *inlineBuilder) literal(run Run, start, end int) {
-	if start < end {
-		b.add(run, Text, util.BytesToReadOnlyString(b.src[start:end]), text.NewIndex(start, end))
+func (b *runBuilder) literal(d decoration, at block.Span) {
+	if at.Start < at.End {
+		b.add(d, Text, string(b.p.src[at.Start:at.End]), at)
 	}
 }
 
@@ -141,77 +204,122 @@ func inlineUnit(src []byte) (string, int) {
 	if bytes.Equal(raw, decoded) {
 		return "", 0
 	}
-	return util.BytesToReadOnlyString(decoded), width
+	return string(decoded), width
 }
 
-func (p projection) inlineCode(n *ast.CodeSpan) (string, text.Index) {
-	v := n.Value
-	if v.IsOwned() {
-		original, _ := n.Attribute(tableCodeSource)
-		return v.Value(p.src), original.Index()
+func (b *runBuilder) content(v heal.Value) (string, block.Span, []Span) {
+	if len(v.Body) == 0 {
+		return "", block.Span{Start: v.Input.Start, End: v.Input.Start}, nil
 	}
-	indices := v.Indices()
-	source := text.NewIndex(indices[0].Start, indices[len(indices)-1].Stop)
-	return v.Value(p.src), source
-}
-
-func (p projection) writeAlt(alt *strings.Builder, parent ast.Node, end int) int {
-	for child := parent.FirstChild(); child != nil; child = child.NextSibling() {
-		end = p.altNode(alt, child, end)
-	}
-	return end
-}
-
-func (p projection) altNode(alt *strings.Builder, child ast.Node, end int) int {
-	switch n := child.(type) {
-	case *ast.Text:
-		alt.WriteString(n.Value.Value(p.src))
-		if n.SoftLineBreak() || n.HardLineBreak() {
-			alt.WriteByte('\n')
+	var value strings.Builder
+	merged := []block.Span{v.Body[0]}
+	for i, piece := range v.Body {
+		value.Write(b.p.src[piece.Start:piece.End])
+		if i == 0 {
+			continue
 		}
-		return n.Value.Index().Stop
-	case *ast.AutoLink:
-		alt.WriteString(n.Label.Value(p.src))
-		return n.Text.Index().Stop
-	case *ast.CodeSpan:
-		value, source := p.inlineCode(n)
-		alt.WriteString(value)
-		return source.Stop
-	case *ast.RawHTML:
-		return inlineValueEnd(n.Value, end)
-	}
-	end = p.writeAlt(alt, child, end)
-	switch n := child.(type) {
-	case *ast.Link:
-		return p.afterAltLabel(end, n.Destination, n.Title, n.Reference)
-	case *ast.Image:
-		return p.afterAltLabel(end, n.Destination, n.Title, n.Reference)
-	}
-	return end
-}
-
-func (p projection) afterAltLabel(end int, dest text.SingleLineValue, title text.MultiLineValue, ref *ast.ReferenceLink) int {
-	if ref == nil {
-		if !title.IsEmpty() {
-			return inlineValueEnd(title, end)
-		}
-		if !dest.IsOwned() {
-			return dest.Index().Stop
+		if last := &merged[len(merged)-1]; last.End == piece.Start {
+			last.End = piece.End
+		} else {
+			merged = append(merged, piece)
 		}
 	}
-	end += bytes.IndexByte(p.src[end:], ']') + 1
-	if ref != nil && ref.ReferenceLinkKind != ast.ReferenceLinkKindShortcut {
-		end = inlineValueEnd(ref.Value, end)
-		end += bytes.IndexByte(p.src[end:], ']') + 1
+	whole := block.Span{Start: merged[0].Start, End: merged[len(merged)-1].End}
+	if len(merged) == 1 {
+		return value.String(), whole, nil
 	}
-	return end
+	body := make([]Span, len(merged))
+	for i, m := range merged {
+		body[i] = b.p.span(m.Start, m.End)
+	}
+	return value.String(), whole, body
 }
 
-func inlineValueEnd(value text.MultiLineValue, end int) int {
-	for _, index := range value.Indices() {
-		end = index.Stop
+func (b *runBuilder) codeText(value string) string {
+	if b.cell {
+		value = strings.ReplaceAll(value, `\|`, "|")
 	}
-	return end
+	value = strings.ReplaceAll(strings.ReplaceAll(value, "\r\n", " "), "\n", " ")
+	if len(value) >= 2 && value[0] == ' ' && value[len(value)-1] == ' ' && strings.Trim(value, " ") != "" {
+		return value[1 : len(value)-1]
+	}
+	return value
+}
+
+func (b *runBuilder) code(v heal.Value, d decoration) {
+	value, at, body := b.content(v)
+	b.add(d, InlineCode, b.codeText(value), at)
+	b.runs[len(b.runs)-1].Body = body
+}
+
+func (b *runBuilder) formula(v heal.Value, d decoration) {
+	v.Body = trimDelimiterBreaks(b.p.src, slices.Clone(v.Body))
+	value, at, body := b.content(v)
+	kind := InlineFormula
+	if len(value) > block.MaxDiagramBytes {
+		kind, d.reason = Text, ReasonSourceLimit
+	}
+	b.add(d, kind, value, at)
+	last := &b.runs[len(b.runs)-1]
+	last.Body, last.Display = body, v.Display
+}
+
+func (b *runBuilder) linked(d decoration, v heal.Value) decoration {
+	d.style |= Linked
+	d.link, d.linkStart = inlineTarget(v.Destination), 0
+	if d.link != "" {
+		d.linkStart = b.p.span(v.Input.Start, v.Input.Start).Start
+	}
+	return d
+}
+
+func (b *runBuilder) autolink(v heal.Value, d decoration) {
+	at := block.Span{Start: v.Body[0].Start, End: v.Body[len(v.Body)-1].End}
+	if b.p.src[at.Start] == '<' && b.p.src[at.End-1] == '>' {
+		at.Start, at.End = at.Start+1, at.End-1
+	}
+	b.add(b.linked(d, v), Text, string(b.p.src[at.Start:at.End]), at)
+}
+
+func (b *runBuilder) image(v heal.Value, d decoration) {
+	if v.Title != "" {
+		d.title = displayText(v.Title)
+	}
+	start := v.Input.Start + len("![")
+	end := start
+	if n := len(v.Children); n > 0 {
+		end = v.Children[n-1].Input.End
+	}
+	end += max(bytes.IndexByte(b.p.src[end:], ']'), 0)
+	var alt strings.Builder
+	b.alt(&alt, v.Children)
+	b.add(d, Image, alt.String(), block.Span{Start: start, End: end})
+	b.runs[len(b.runs)-1].ImageURL = inlineTarget(v.Destination)
+}
+
+func (b *runBuilder) alt(out *strings.Builder, values []heal.Value) {
+	for _, v := range values {
+		switch v.Kind {
+		case heal.Text, heal.Autolink, heal.HTML:
+			b.altText(out, v)
+		case heal.Code, heal.Formula:
+			value, _, _ := b.content(v)
+			if v.Kind == heal.Code {
+				value = b.codeText(value)
+			}
+			out.WriteString(value)
+		case heal.Emphasis, heal.Strong, heal.Strike, heal.Link, heal.Image:
+			b.alt(out, v.Children)
+		}
+	}
+}
+
+func (b *runBuilder) altText(out *strings.Builder, v heal.Value) {
+	scratch := runBuilder{p: b.p}
+	scratch.value(v, decoration{})
+	for _, run := range scratch.runs {
+		out.WriteString(run.Text)
+	}
 }
 
 func inlineTarget(target string) string {
@@ -223,12 +331,4 @@ func inlineTarget(target string) string {
 		return ""
 	}
 	return target
-}
-
-func (b *inlineBuilder) link(run Run, destination string, start int) Run {
-	run.Link = inlineTarget(destination)
-	if run.Link != "" {
-		run.LinkStart = b.span(start, start).Start
-	}
-	return run
 }

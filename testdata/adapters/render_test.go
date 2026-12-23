@@ -72,32 +72,43 @@ func TestSealedDiagrams(t *testing.T) {
 
 func seal(t *testing.T, lang, source string) diagram.Fence {
 	t.Helper()
-	var s marksani.BlockStream
+	text := []byte("~~~" + lang + "\n" + source + "~~~")
+	var sealed []marksani.Block
+	var tail []marksani.Block
+	stream := marksani.NewStream("fence", bytes.NewReader(text), func(p marksani.Patch) error {
+		sealed = append(sealed, p.Sealed...)
+		tail = p.Tail
+		return nil
+	})
 	for _, step := range []struct {
 		input string
 		state marksani.Fence
 	}{
 		{"~~~" + lang + "\n" + source, marksani.OpenFence},
-		{"~~~", marksani.ClosedFence},
+		{"~~~", marksani.OpenFence},
 	} {
-		if _, err := s.Write([]byte(step.input)); err != nil {
+		if err := stream.Feed([]byte(step.input)); err != nil {
 			t.Fatal(err)
 		}
-		p := s.Preview()
-		if len(p.Sealed) != 0 || len(p.Tail) != 1 || p.Tail[0].Fence != step.state {
-			t.Fatalf("unexpected preview %+v", p)
+		if err := stream.Preview(); err != nil {
+			t.Fatal(err)
+		}
+		if len(sealed) != 0 || len(tail) != 1 || tail[0].Fence != step.state {
+			t.Fatalf("unexpected preview %+v", tail)
 		}
 	}
-	p := s.Finish()
-	if len(p.Sealed) != 1 || len(s.Finish().Sealed) != 0 {
+	if err := stream.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	if len(sealed) != 1 || !errors.Is(stream.Finish(), marksani.ErrFinished) {
 		t.Fatal("expected a single delivery at EOF")
 	}
-	block := p.Sealed[0]
+	block := sealed[0]
 	var body strings.Builder
 	for _, run := range block.Runs {
 		body.WriteString(run.Text)
 	}
-	if block.Kind != marksani.CodeBlock || block.Fence != marksani.ClosedFence || block.Language != lang || body.String() != source {
+	if block.Kind != marksani.Diagram || block.Fence != marksani.ClosedFence || block.Language != lang || body.String() != source {
 		t.Fatalf("wrong sealed diagram %+v", block)
 	}
 	return diagram.Fence{Language: block.Language, Source: []byte(body.String()), Closed: true}
