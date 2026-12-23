@@ -15,8 +15,8 @@ import (
 const maxSlope = 1.25
 
 const (
-	slopeRounds   = 15
-	previewRounds = 9
+	slopeRounds   = 25
+	previewRounds = 15
 	previewChunk  = 1024
 )
 
@@ -49,7 +49,6 @@ type outcome struct {
 	outOfRange int
 	alloc      uint64
 	elapsed    time.Duration
-	adjusted   time.Duration
 	patches    int
 	sealed     int
 	through    int
@@ -138,53 +137,15 @@ func runChunkedPreview(src []byte) (outcome, error) {
 	return out, nil
 }
 
-const calibrationTarget = 5 * time.Millisecond
-
-var calibrationData = func() []byte {
-	data := make([]byte, 32*1024)
-	for i := range data {
-		data[i] = byte(i*31 + 17)
-	}
-	return data
-}()
-
-var calibrationSink uint64
-
-func calibrate() time.Duration {
-	start := time.Now()
-	var checksum uint64
-	for range 16 {
-		for _, b := range calibrationData {
-			checksum ^= uint64(b)
-			checksum *= 1099511628211
-		}
-	}
-	calibrationSink += checksum
-	return time.Since(start)
-}
-
 func measure(src []byte, run runner) (outcome, error) {
-	calBefore := calibrate()
 	runtime.GC()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	prev := debug.SetGCPercent(-1)
-	cpuBefore, cpuOK := processCPU()
 	start := time.Now()
 	out, err := run(src)
 	out.elapsed = time.Since(start)
-	cpuAfter, cpuOKAfter := processCPU()
 	debug.SetGCPercent(prev)
-	calAfter := calibrate()
-	average := (calBefore + calAfter) / 2
-	switch {
-	case cpuOK && cpuOKAfter && cpuAfter > cpuBefore:
-		out.adjusted = cpuAfter - cpuBefore
-	case average == 0:
-		out.adjusted = out.elapsed
-	default:
-		out.adjusted = out.elapsed * calibrationTarget / average
-	}
 	runtime.ReadMemStats(&after)
 	out.alloc = after.TotalAlloc - before.TotalAlloc
 	return out, err
@@ -200,6 +161,42 @@ func medianUint64(values []uint64) uint64 {
 	sorted := slices.Clone(values)
 	slices.Sort(sorted)
 	return sorted[len(sorted)/2]
+}
+
+func medianFloat64(values []float64) float64 {
+	sorted := slices.Clone(values)
+	slices.Sort(sorted)
+	return sorted[len(sorted)/2]
+}
+
+func medianPairedRatio(base, point *scalePoint) float64 {
+	rounds := min(len(base.elapsedAll), len(point.elapsedAll))
+	if rounds == 0 {
+		return 0
+	}
+	ratios := make([]float64, 0, rounds)
+	for i := range rounds {
+		basePerByte := float64(base.elapsedAll[i]) / float64(base.bytes())
+		pointPerByte := float64(point.elapsedAll[i]) / float64(point.bytes())
+		ratios = append(ratios, pointPerByte/basePerByte)
+	}
+	return medianFloat64(ratios)
+}
+
+func checkPairedSlope(t *testing.T, path string, base, point *scalePoint) {
+	t.Helper()
+	ratio := medianPairedRatio(base, point)
+	rounds := min(len(base.elapsedAll), len(point.elapsedAll))
+	t.Logf("%s: median paired elapsed per byte %.3fx from %dx to %dx (base median elapsed %s, point median elapsed %s, rounds %d)", path, ratio, base.scale, point.scale, base.elapsed, point.elapsed, rounds)
+	if ratio <= 0 {
+		t.Errorf("%s: median paired elapsed per byte nonpositive ratio %.2fx from %dx to %dx (base median elapsed %s, point median elapsed %s, rounds %d), limit %.2f",
+			path, ratio, base.scale, point.scale, base.elapsed, point.elapsed, rounds, maxSlope)
+		return
+	}
+	if ratio > maxSlope {
+		t.Errorf("%s: median paired elapsed per byte grew %.2fx from %dx to %dx (base median elapsed %s, point median elapsed %s, rounds %d), limit %.2f",
+			path, ratio, base.scale, point.scale, base.elapsed, point.elapsed, rounds, maxSlope)
+	}
 }
 
 func projectedText(blocks []marksani.Block, into *strings.Builder) {
@@ -260,16 +257,14 @@ type fixture struct {
 }
 
 type scalePoint struct {
-	scale       int
-	fix         fixture
-	read        int64
-	alloc       uint64
-	elapsed     time.Duration
-	adjusted    time.Duration
-	first       outcome
-	elapsedAll  []time.Duration
-	adjustedAll []time.Duration
-	allocAll    []uint64
+	scale      int
+	fix        fixture
+	read       int64
+	alloc      uint64
+	elapsed    time.Duration
+	first      outcome
+	elapsedAll []time.Duration
+	allocAll   []uint64
 }
 
 func (p *scalePoint) bytes() int { return len(p.fix.src) }
@@ -288,7 +283,6 @@ func measurePoint(t *testing.T, name string, point *scalePoint, run runner) {
 		t.Errorf("%s %dx: source bytes examined changed between runs: %d, want %d", name, point.scale, out.readBytes, point.read)
 	}
 	point.elapsedAll = append(point.elapsedAll, out.elapsed)
-	point.adjustedAll = append(point.adjustedAll, out.adjusted)
 	point.allocAll = append(point.allocAll, out.alloc)
 }
 
@@ -319,8 +313,9 @@ func checkSlopes(t *testing.T, name string, points []*scalePoint) {
 	for _, point := range points[1:] {
 		checkSlope(t, name, slopeCheck{"source bytes examined", base.bytes(), float64(base.read), point.bytes(), float64(point.read)})
 		checkSlope(t, name, slopeCheck{"allocated bytes", base.bytes(), float64(base.alloc), point.bytes(), float64(point.alloc)})
-		checkSlope(t, name, slopeCheck{"median adjusted elapsed", base.bytes(), float64(base.adjusted), point.bytes(), float64(point.adjusted)})
+		checkPairedSlope(t, name, base, point)
 	}
+	checkPairedSlope(t, name+" 4x to 8x", points[len(points)-2], points[len(points)-1])
 }
 
 type pathSpec struct {
@@ -333,6 +328,10 @@ type pathSpec struct {
 
 func probePath(t *testing.T, spec pathSpec) {
 	t.Helper()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	prevProcs := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(prevProcs)
 	var points []*scalePoint
 	for _, scale := range []int{1, 2, 4, 8} {
 		points = append(points, &scalePoint{scale: scale, fix: spec.build(scale)})
@@ -364,9 +363,8 @@ func finishPoint(t *testing.T, spec pathSpec, point *scalePoint) {
 	t.Helper()
 	point.alloc = medianUint64(point.allocAll)
 	point.elapsed = medianDuration(point.elapsedAll)
-	point.adjusted = medianDuration(point.adjustedAll)
-	t.Logf("%s %dx: bytes=%d sourceRead=%d alloc=%d medianAdjusted=%s medianElapsed=%s patches=%d sealed=%d",
-		spec.name, point.scale, point.bytes(), point.read, point.alloc, point.adjusted, point.elapsed, point.first.patches, point.first.sealed)
+	t.Logf("%s %dx: bytes=%d sourceRead=%d alloc=%d medianElapsed=%s patches=%d sealed=%d",
+		spec.name, point.scale, point.bytes(), point.read, point.alloc, point.elapsed, point.first.patches, point.first.sealed)
 	if spec.readBound > 0 && float64(point.read) > spec.readBound*float64(point.bytes()) {
 		t.Errorf("%s %dx: source bytes examined %d exceed %.2f x input %d", spec.name, point.scale, point.read, spec.readBound, point.bytes())
 	}
