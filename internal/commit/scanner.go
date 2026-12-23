@@ -79,7 +79,7 @@ func (s *Scanner) Finish(emit func(Cut)) {
 	if s.start < len(s.pending) || s.disputed {
 		s.collect(len(s.pending), EOF, emit)
 	}
-	s.release(s.through+Window, emit)
+	s.releaseAtEOF(emit)
 }
 
 func (s *Scanner) take(b byte, emit func(Cut)) {

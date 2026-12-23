@@ -98,6 +98,54 @@ func TestDefinitionScope(t *testing.T) {
 	}
 }
 
+func TestPendingReferenceInsideParagraph(t *testing.T) {
+	const src = "text\n[d]: /u\n\n\n"
+	checkSealed(t, src, "")
+	verify(t, nil, src)
+	checkSealed(t, src+"[d]: /d\n", "/d")
+	checkSealed(t, "[d]\n\nt\n", "")
+	checkSealed(t, "[d]\n\n[d]:u", "u")
+}
+
+func finalSeals(t *testing.T, src string) []seal {
+	t.Helper()
+	seals := scan(nil, src)
+	if len(seals) == 0 {
+		t.Fatalf("expected final seals: %+v", seals)
+	}
+	for i, s := range seals {
+		if !s.final {
+			t.Fatalf("expected final seals: %+v", seals)
+		}
+		if i < len(seals)-1 && !s.cut.Deferred {
+			t.Fatalf("expected final seals: %+v", seals)
+		}
+	}
+	last := seals[len(seals)-1]
+	if last.cut.Deferred || last.cut.End != len(src) {
+		t.Fatalf("expected final seals: %+v", seals)
+	}
+	return seals
+}
+
+func checkSealed(t *testing.T, src, destination string) {
+	t.Helper()
+	seals := finalSeals(t, src)
+	var bindings []commit.Binding
+	for _, s := range seals {
+		bindings = append(bindings, s.cut.Bindings...)
+	}
+	if destination == "" {
+		if len(bindings) != 0 {
+			t.Fatalf("unexpected bindings: %+v", seals)
+		}
+		return
+	}
+	if len(bindings) != 1 || bindings[0].Definition.Destination != destination || bindings[0].Start != strings.IndexByte(src, '[') {
+		t.Fatalf("expected destination %q: %+v", destination, seals)
+	}
+}
+
 func TestExpiry(t *testing.T) {
 	for _, end := range []int{16383, 16384, 16385} {
 		const left = "[x]\n\n"

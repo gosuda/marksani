@@ -17,6 +17,7 @@ import (
 type Definition struct {
 	Label, Destination, Title string
 	End                       int
+	Settled                   bool
 }
 
 type Reference struct {
@@ -176,6 +177,10 @@ func Inspect(m work.Meter, source []byte, cut int) Facts {
 		facts.walk(root, normalized, limit, m)
 	}
 	facts.restore(offsets)
+	for i := range facts.Definitions {
+		def := &facts.Definitions[i]
+		def.Settled = settled(facts.Source, offsets.Normalized(def.End))
+	}
 	facts.References = bindable(looked, cut)
 	return facts
 }
@@ -206,4 +211,17 @@ func nested(label string) bool {
 		}
 	}
 	return false
+}
+
+func settled(source []byte, i int) bool {
+	for k := 0; k < 2; k++ {
+		for i < len(source) && (source[i] == ' ' || source[i] == '\t') {
+			i++
+		}
+		if i >= len(source) || source[i] != '\n' {
+			return false
+		}
+		i++
+	}
+	return true
 }

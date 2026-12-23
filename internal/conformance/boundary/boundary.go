@@ -20,9 +20,8 @@
 // TestTierSessionCounts. Depth 6 is run by no target because the
 // measured depth 4 timings extrapolate to days and cache turnover
 // grows faster than session count. Closing the gap needs an oracle
-// sharing parse state across prefixes. Depth 4 Tier1 passes, but
-// depth 4 Tier2 fails the production scanner, so no CI job runs
-// depth 4.
+// sharing parse state across prefixes. Both depth 4 tiers pass the
+// production scanner; no CI job runs depth 4.
 package boundary
 
 import (
