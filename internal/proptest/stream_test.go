@@ -202,6 +202,7 @@ func checkFinal(t *testing.T, live *session, src []byte, bound int) {
 		t.Fatalf("delivery is unbounded: %d patches for at most %d feeds, previews and one finish", len(live.patches), bound)
 	}
 	checkBlocks(t, src, got.sealed)
+	requireIndependentPartition(t, src, got.sealed)
 	live.unchanged(t)
 	requireRefused(t, live)
 }
@@ -227,6 +228,7 @@ func checkPreview(t *testing.T, live *session, prefix []byte) {
 		t.Fatal(err)
 	}
 	checkBlocks(t, prefix, got.blocks())
+	requireIndependentPartition(t, prefix, got.blocks())
 	batch := start(t, prefix)
 	batch.call(t, "Feed", func() error { return batch.stream.Feed(prefix) })
 	batch.call(t, "Preview", batch.stream.Preview)
