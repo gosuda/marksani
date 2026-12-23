@@ -12,3 +12,6 @@ check: gates
     golangci-lint run
     go test -race ./...
     go -C testdata/consumer test -mod=readonly -race -count=1 ./...
+
+mutations:
+    go test -tags mutation -run '^TestProductionMutations$' -count=1 -v ./internal/conformance/mutation
