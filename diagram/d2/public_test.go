@@ -6,17 +6,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/d2lang/d2/d2target"
 	"github.com/gosuda/marksani/diagram/d2"
 )
 
-func publicDraw(t *testing.T, ctx context.Context, source string) ([]byte, error) {
+func publicDraw(t *testing.T, ctx context.Context, source string, options ...d2.Options) ([]byte, error) {
 	t.Helper()
 	done := make(chan struct {
 		svg []byte
 		err error
 	}, 1)
 	go func() {
-		svg, err := (d2.Engine{}).SVG(ctx, []byte(source))
+		svg, err := (d2.Engine{}).SVG(ctx, []byte(source), options...)
 		done <- struct {
 			svg []byte
 			err error
@@ -51,5 +52,13 @@ func TestPublicEngineRejectsImport(t *testing.T) {
 	svg, err := publicDraw(t, t.Context(), "other: @other.d2")
 	if err == nil || len(svg) != 0 {
 		t.Fatalf("expected import refusal and no SVG, got %d bytes, err = %v", len(svg), err)
+	}
+}
+
+func TestPublicEngineThemeOverride(t *testing.T) {
+	color := "#123456"
+	svg, err := publicDraw(t, t.Context(), "a -> b", d2.Options{ThemeOverrides: &d2target.ThemeOverrides{N7: &color}})
+	if err != nil || !bytes.Contains(svg, []byte(color)) {
+		t.Fatalf("expected SVG to contain theme override color %q, got %.200q, err = %v", color, svg, err)
 	}
 }
