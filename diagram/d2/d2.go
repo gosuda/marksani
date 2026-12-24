@@ -6,15 +6,20 @@ import (
 	"io/fs"
 	"log/slog"
 	"strings"
+	"sync"
 
 	"github.com/d2lang/d2/d2graph"
 	"github.com/d2lang/d2/d2layouts/d2dagrelayout"
 	"github.com/d2lang/d2/d2lib"
 	"github.com/d2lang/d2/d2renderers/d2svg"
 	"github.com/d2lang/d2/d2target"
+	"github.com/d2lang/d2/lib/textmeasure"
 )
 
 type Engine struct{}
+
+var d2Compile sync.Mutex
+var d2Ruler = sync.OnceValues(textmeasure.NewRuler)
 
 type deniedFS struct{}
 
@@ -23,8 +28,15 @@ func (deniedFS) Open(name string) (fs.File, error) {
 }
 
 func (Engine) SVG(ctx context.Context, source []byte) ([]byte, error) {
+	ruler, err := d2Ruler()
+	if err != nil {
+		return nil, fmt.Errorf("create d2 ruler: %w", err)
+	}
+	d2Compile.Lock()
+	defer d2Compile.Unlock()
 	board, _, err := d2lib.Compile(ctx, string(source), &d2lib.CompileOptions{
 		InputPath: "figure.d2",
+		Ruler:     ruler,
 		FS:        deniedFS{},
 		Logger:    slog.New(slog.DiscardHandler),
 		LayoutResolver: func(name string) (d2graph.LayoutGraph, error) {
