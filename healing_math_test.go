@@ -122,16 +122,23 @@ func TestDisplayMathRejectsOuterCloserAndKeepsEmptyBytes(t *testing.T) {
 		"$$\n$$\n",
 		"$$\n   \n$$\n",
 		"> $$\n> $$\n",
+		"hello\n$$",
+		"- item\n  \\[",
+		"- hello\n  $$\n  $$",
 	} {
-		if strings.Contains(marksani.Render([]byte(src)), "math-display") {
+		if strings.Contains(marksani.Render([]byte(src)), "math-display") || strings.Contains(marksani.Preview([]byte(src)), "math-display") {
 			t.Fatalf("unexpected display math for %q", src)
 		}
 		checkDocumentRanges(t, src, marksani.Blocks([]byte(src)))
+		checkDocumentRanges(t, src, marksani.PreviewBlocks([]byte(src)))
 		checkFragmentDelivery(t, src)
 	}
 	empty := marksani.Blocks([]byte("$$\n$$\n"))
 	if len(empty) != 1 || empty[0].Span != (marksani.Span{End: 6}) || projectedText(empty[0]) != "$$\n$$" {
 		t.Fatalf("empty closed display math lost closing line: %+v", empty)
+	}
+	if got := marksani.Preview([]byte("hello\n$$")); got != "<p>hello\n$$</p>\n" {
+		t.Fatalf("empty trailing $$ split paragraph in Preview: %q", got)
 	}
 }
 
@@ -268,6 +275,14 @@ func TestPendingLinkEscapesContainersAndSwallowRecovery(t *testing.T) {
 		{"> [hello](https://example.org\n> \"title", "<blockquote>\n<p><a>hello</a></p>\n</blockquote>\n"},
 		{"[cost $x](https://example.org", "<p><a>cost $x</a></p>\n"},
 		{"![cost $x](https://example.org", "<p><span class=\"pending-image\">cost $x</span></p>\n"},
+		{"[cost $x](https://example.org)", "<p><a href=\"https://example.org\">cost $x</a></p>\n"},
+		{"[use `code](https://example.org", "<p><a>use `code</a></p>\n"},
+		{"[use `code](https://example.org)", "<p><a href=\"https://example.org\">use `code</a></p>\n"},
+		{"![use `code](https://example.org", "<p><span class=\"pending-image\">use `code</span></p>\n"},
+		{"![use `code](https://example.org)", "<p><img src=\"https://example.org\" alt=\"use `code\"></p>\n"},
+		{"[a <b](https://example.org", "<p><a>a &lt;b</a></p>\n"},
+		{"![a <b](https://example.org", "<p><span class=\"pending-image\">a &lt;b</span></p>\n"},
+		{"[a <span](https://example.org)", "<p><a href=\"https://example.org\">a &lt;span</a></p>\n"},
 		{`[a \(b](https://example.org/\)c`, "<p>[a <span class=\"math-inline\">b](https://example.org/</span>c</p>\n"},
 		{`[a <span title="](https://example.org">`, "<p>[a <!-- raw HTML omitted --></p>\n"},
 		{`![a <span title="](https://example.org">`, "<p>![a <!-- raw HTML omitted --></p>\n"},
@@ -279,6 +294,41 @@ func TestPendingLinkEscapesContainersAndSwallowRecovery(t *testing.T) {
 		checkDocumentRanges(t, tc.src, marksani.PreviewBlocks([]byte(tc.src)))
 		checkFragmentDelivery(t, tc.src)
 	}
+}
+
+func TestIncompleteHTMLGrammarAndSetextTaskGuard(t *testing.T) {
+	for _, tc := range []struct {
+		src, wantPreview string
+	}{
+		{"x <y + z", "<p>x &lt;y + z</p>\n"},
+		{"if a<b && c>d", "<p>if a&lt;b &amp;&amp; c&gt;d</p>\n"},
+		{"fn(a<b)", "<p>fn(a&lt;b)</p>\n"},
+		{"a<b, c", "<p>a&lt;b, c</p>\n"},
+		{"item <span class=\"box", "<p>item </p>\n"},
+		{"item <input disabled type=\"checkbox", "<p>item </p>\n"},
+		{"item </span", "<p>item </p>\n"},
+		{"item <!-- comment", "<p>item </p>\n"},
+		{"item <![CDATA[raw", "<p>item </p>\n"},
+		{"item <!DOCTYPE html", "<p>item </p>\n"},
+		{"visit <https://example.org/pa", "<p>visit </p>\n"},
+		{"mail <user@example.org", "<p>mail </p>\n"},
+	} {
+		if got := marksani.Preview([]byte(tc.src)); got != tc.wantPreview {
+			t.Fatalf("Preview(%q) = %q, want %q", tc.src, got, tc.wantPreview)
+		}
+		checkFragmentDelivery(t, tc.src)
+	}
+
+	const setextInItem = "- [x] Title\n  ---\n"
+	const wantSetextHTML = "<ul>\n<li>\n<h2>[x] Title</h2>\n</li>\n</ul>\n"
+	if got := marksani.Render([]byte(setextInItem)); got != wantSetextHTML {
+		t.Fatalf("Render(%q) = %q, want %q", setextInItem, got, wantSetextHTML)
+	}
+	list := marksani.Blocks([]byte(setextInItem))
+	if list[0].Children[0].Task != "" || projectedText(list[0].Children[0].Children[0]) != "[x] Title" {
+		t.Fatalf("setext heading list item should not consume task checkbox: %+v", list)
+	}
+	checkFragmentDelivery(t, setextInItem)
 }
 
 func TestTablePreviewHTMLEscapedCodePipesAndBudgetGuard(t *testing.T) {
@@ -294,11 +344,19 @@ func TestTablePreviewHTMLEscapedCodePipesAndBudgetGuard(t *testing.T) {
 	}
 	checkFragmentDelivery(t, mixed)
 
-	oversized := "|a\\\\|b" + strings.Repeat("|a", 127) + "|\n" +
-		strings.Repeat("|-", 128) + "|\n" +
-		strings.Repeat("x\n", 130)
-	blocks := marksani.Blocks([]byte(oversized))
-	if len(blocks) != 1 || blocks[0].Kind != marksani.Literal {
-		t.Fatalf("even-backslash header bypassed maxTableCells: %+v", blocks)
+	const evenSlashes = "| A\\\\| B |\n| --- | --- |\n| c\\\\| d |\n"
+	const wantEven = "<table>\n<thead>\n<tr>\n<th>A\\</th>\n<th>B</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>c\\</td>\n<td>d</td>\n</tr>\n</tbody>\n</table>\n"
+	if got := marksani.Render([]byte(evenSlashes)); got != wantEven {
+		t.Fatalf("Render(%q) =\n%s\nwant:\n%s", evenSlashes, got, wantEven)
+	}
+	checkFragmentDelivery(t, evenSlashes)
+
+	for _, oversized := range []string{
+		"|a\\\\|b" + strings.Repeat("|a", 127) + "|\n" + strings.Repeat("|-", 128) + "|\n" + strings.Repeat("x\n", 130),
+	} {
+		blocks := marksani.Blocks([]byte(oversized))
+		if len(blocks) != 1 || blocks[0].Kind != marksani.Literal {
+			t.Fatalf("oversized table bypassed maxTableCells: %+v", blocks)
+		}
 	}
 }

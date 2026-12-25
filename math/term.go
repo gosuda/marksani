@@ -191,16 +191,21 @@ func termScripts(v *Scripts, alphabet string) termExpr {
 }
 
 func groupScriptBase(raw Node, base termExpr) termExpr {
-	g, ok := raw.(*Group)
-	if !ok || len(g.Body) == 1 && !isScriptedNode(g.Body[0]) {
+	if _, ok := raw.(*Group); !ok || isSingleUnscriptedRow(base) {
 		return base
 	}
 	return termExpr{kind: "group", children: []termmath.Expression{base}}
 }
 
-func isScriptedNode(n Node) bool {
-	_, ok := n.(*Scripts)
-	return ok
+func isSingleUnscriptedRow(expr termExpr) bool {
+	for expr.kind == "row" && len(expr.children) == 1 {
+		inner, ok := expr.children[0].(termExpr)
+		if !ok {
+			return false
+		}
+		expr = inner
+	}
+	return expr.kind != "row" && expr.kind != "sup" && expr.kind != "sub"
 }
 
 func attachPrimes(base termExpr, count int) termExpr {
@@ -249,26 +254,30 @@ func termDelimiter(d Delimiter) (termExpr, bool) {
 }
 
 var termCombiningAccents = map[string]rune{
-	"hat": '\u0302', "check": '\u030C', "tilde": '\u0303',
-	"acute": '\u0301', "grave": '\u0300', "dot": '\u0307',
-	"ddot": '\u0308', "breve": '\u0306', "bar": '\u0304',
-	"vec": '\u20D7', "overline": '\u0305', "underline": '\u0332',
+	"hat": '\u0302', "widehat": '\u0302',
+	"check": '\u030C',
+	"tilde": '\u0303', "widetilde": '\u0303',
+	"acute": '\u0301', "grave": '\u0300',
+	"dot": '\u0307', "ddot": '\u0308',
+	"breve": '\u0306', "bar": '\u0304',
+	"vec": '\u20D7', "overrightarrow": '\u20D7', "overleftarrow": '\u20D6',
+	"overline": '\u0305', "underline": '\u0332',
 }
 
 func termAccent(v *Accent, alphabet string) termExpr {
 	mark, ok := termCombiningAccents[v.Command]
-	if !ok || len(v.Body) != 1 {
+	if !ok {
 		return termExpr{kind: "accent"}
 	}
-	base, ok := singleRuneBase(v.Body[0], alphabet)
+	base, ok := singleRuneRow(v.Body, alphabet)
 	if !ok {
 		return termExpr{kind: "accent"}
 	}
 	return termAtom(base + string(mark))
 }
 
-func singleRuneBase(n Node, alphabet string) (string, bool) {
-	expr, ok := convertTermNode(n, alphabet)
+func singleRuneRow(body []Node, alphabet string) (string, bool) {
+	expr, ok := nonEmptyRow(body, alphabet)
 	if !ok {
 		return "", false
 	}

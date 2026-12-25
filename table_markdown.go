@@ -19,7 +19,7 @@ type backtickRun struct {
 
 type tableRowSplit struct {
 	cells          []text.Segment
-	hasCodePipe    bool
+	needsCustom    bool
 	pipeFramedHead bool
 	startsWithPipe bool
 }
@@ -40,12 +40,16 @@ func collectBacktickRuns(line []byte) []backtickRun {
 	return runs
 }
 
-func isEscapedOutside(line []byte, minIdx, pos int) bool {
+func backslashesBefore(line []byte, minIdx, pos int) int {
 	count := 0
 	for i := pos - 1; i >= minIdx && line[i] == '\\'; i-- {
 		count++
 	}
-	return count%2 == 1
+	return count
+}
+
+func isEscapedOutside(line []byte, minIdx, pos int) bool {
+	return backslashesBefore(line, minIdx, pos)%2 == 1
 }
 
 func findClosingRun(runs []backtickRun, from, width int) int {
@@ -129,8 +133,24 @@ func hasPipeInsideCode(src []byte, code [][2]int) bool {
 	return false
 }
 
+func hasEvenBackslashPipe(src []byte, start, stop int, code [][2]int) bool {
+	for pos := start; pos < stop; pos++ {
+		if src[pos] != '|' {
+			continue
+		}
+		if _, inCode := insideCodeRange(code, pos); inCode {
+			continue
+		}
+		slashes := backslashesBefore(src, lastCodeEndBefore(code, start, pos), pos)
+		if slashes > 0 && slashes%2 == 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func isRowSpace(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
+	return util.IsSpace(b)
 }
 
 func trimWhitespaceSpan(src []byte, start, stop int) (int, int) {
@@ -151,8 +171,9 @@ func splitTableRow(src []byte, seg text.Segment) tableRowSplit {
 	code := matchedBacktickRanges(src[start:stop], start)
 	leadPipe := isStructuralPipe(src, start, start, code)
 	trailPipe := stop-1 > start && isStructuralPipe(src, start, stop-1, code)
+	evenPipe := hasEvenBackslashPipe(src, start, stop, code)
 	out := tableRowSplit{
-		hasCodePipe:    hasPipeInsideCode(src, code),
+		needsCustom:    hasPipeInsideCode(src, code) || evenPipe,
 		startsWithPipe: leadPipe,
 		pipeFramedHead: leadPipe && trailPipe,
 	}
@@ -208,11 +229,11 @@ func parseTableAlignments(line []byte) []extast.Alignment {
 	if delimiterColumns(line) == 0 {
 		return nil
 	}
-	line = bytes.Trim(line, " \t\r\n")
+	line = bytes.Trim(line, tableSpace)
 	line = bytes.TrimSuffix(bytes.TrimPrefix(line, []byte("|")), []byte("|"))
 	var aligns []extast.Alignment
 	for cell := range bytes.SplitSeq(line, []byte("|")) {
-		cell = bytes.Trim(cell, " \t\r\n")
+		cell = bytes.Trim(cell, tableSpace)
 		left := bytes.HasPrefix(cell, []byte(":"))
 		right := bytes.HasSuffix(cell, []byte(":"))
 		aligns = append(aligns, cellAlignment(left, right))
@@ -257,11 +278,11 @@ func tryDelimiterCodePipeTable(p *ast.Paragraph, src []byte, fc *fragmentContext
 			continue
 		}
 		head := splitTableRow(src, lines[i-1])
-		if len(head.cells) != len(aligns) {
+		if len(head.cells) == 0 || len(head.cells) > len(aligns) {
 			return true
 		}
-		rows, anyCodePipe := collectBodySplits(src, lines[i+1:], head.hasCodePipe)
-		if !anyCodePipe {
+		rows, needsCustom := collectBodySplits(src, lines[i+1:], head.needsCustom)
+		if !needsCustom {
 			return true
 		}
 		table := buildTableAST(lines[i-1:], head.cells, rows, aligns)
@@ -274,13 +295,13 @@ func tryDelimiterCodePipeTable(p *ast.Paragraph, src []byte, fc *fragmentContext
 
 func collectBodySplits(src []byte, bodyLines []text.Segment, initial bool) ([][]text.Segment, bool) {
 	rows := make([][]text.Segment, len(bodyLines))
-	anyCodePipe := initial
+	needsCustom := initial
 	for i, seg := range bodyLines {
 		split := splitTableRow(src, seg)
 		rows[i] = split.cells
-		anyCodePipe = anyCodePipe || split.hasCodePipe
+		needsCustom = needsCustom || split.needsCustom
 	}
-	return rows, anyCodePipe
+	return rows, needsCustom
 }
 
 func tryFrontierPartialTable(p *ast.Paragraph, src []byte, fc *fragmentContext) {

@@ -189,23 +189,29 @@ func tryMultilineDisplayMath(parent ast.Node, src []byte, seg text.Segment, pos 
 
 func (pc *fragmentContext) canOpenMultilineMath(parent ast.Node, src []byte, from int, closer string) bool {
 	docRoot := parent.Kind() == ast.KindDocument
-	if docRoot && pc.missingCloser[closer] {
-		return pc.heal && pc.frontier > 0
+	if !pc.heal && docRoot && pc.missingCloser[closer] {
+		return false
 	}
-	target := []byte(closer)
-	for pos := from; pos < len(src); {
-		end := lineEndAt(src, pos)
-		matched, ended := stepContainerCloser(parent, src[pos:end], pos, target)
-		if matched {
-			return true
-		}
-		if ended {
-			return false
-		}
-		pos = end
+	matched, ended, hasBody := scanMultilineMathCloser(parent, src, from, []byte(closer))
+	if matched || ended {
+		return matched
 	}
 	pc.rememberMissingCloser(docRoot, closer)
-	return pc.heal && pc.frontier > 0
+	return pc.heal && pc.frontier > 0 && hasBody
+}
+
+func scanMultilineMathCloser(parent ast.Node, src []byte, from int, target []byte) (bool, bool, bool) {
+	hasBody := false
+	for pos := from; pos < len(src); {
+		end := lineEndAt(src, pos)
+		matched, ended, body := stepContainerCloser(parent, src[pos:end], pos, target)
+		if matched || ended {
+			return matched, ended, hasBody
+		}
+		hasBody = hasBody || body
+		pos = end
+	}
+	return false, false, hasBody
 }
 
 func (pc *fragmentContext) rememberMissingCloser(docRoot bool, closer string) {
@@ -218,14 +224,25 @@ func (pc *fragmentContext) rememberMissingCloser(docRoot bool, closer string) {
 	pc.missingCloser[closer] = true
 }
 
-func stepContainerCloser(parent ast.Node, line []byte, lineStart int, target []byte) (bool, bool) {
+func stepContainerCloser(parent ast.Node, line []byte, lineStart int, target []byte) (bool, bool, bool) {
 	r := text.NewReader(line, text.IdentityDecoder)
 	if !consumePrefix(parent, r, lineStart) {
-		return false, !blankAfterQuotes(parent, line)
+		return false, !blankAfterQuotes(parent, line), false
 	}
 	rest, _ := r.PeekLine()
 	width, pos := util.IndentWidth(rest, r.LineOffset())
-	return width <= 3 && bytes.Equal(bytes.TrimRight(rest[pos:], " \t\n"), target), false
+	if width <= 3 && bytes.Equal(bytes.TrimRight(rest[pos:], " \t\n"), target) {
+		return true, false, false
+	}
+	return false, false, hasProvisionalMathBody(rest, target)
+}
+
+func hasProvisionalMathBody(rest, target []byte) bool {
+	trimmed := bytes.TrimSpace(rest)
+	if len(trimmed) == 0 {
+		return false
+	}
+	return string(target) != "$$" || string(trimmed) != "$"
 }
 
 func blankAfterQuotes(parent ast.Node, line []byte) bool {
@@ -356,20 +373,63 @@ func hasVisibleSegments(src []byte, segs []text.Segment) bool {
 }
 
 func revertDisplayMathToParagraph(src []byte, dm *displayMathNode) {
-	para := ast.NewParagraph()
-	para.SetPos(dm.spanStart)
 	all := append([]text.Segment{dm.openLine}, dm.segments...)
 	if dm.closed && dm.closeLine.Stop > 0 {
 		all = append(all, dm.closeLine)
 	}
+	if prev := adjacentPrevParagraph(src, dm); prev != nil {
+		appendLinesToParagraph(src, prev, all)
+		dm.Parent().RemoveChild(dm)
+		return
+	}
+	para := ast.NewParagraph()
+	para.SetPos(dm.spanStart)
 	para.SetSource(all)
-	for i, seg := range all {
+	appendTextLeaves(src, para, all)
+	dm.Parent().ReplaceChild(dm, para)
+}
+
+func adjacentPrevParagraph(src []byte, dm *displayMathNode) *ast.Paragraph {
+	prev, ok := dm.PreviousSibling().(*ast.Paragraph)
+	if !ok {
+		return nil
+	}
+	lines := prev.Source()
+	if len(lines) == 0 {
+		return nil
+	}
+	stop := lines[len(lines)-1].Stop
+	if stop == 0 || stop > dm.spanStart || src[stop-1] != '\n' || bytes.IndexByte(src[stop:dm.spanStart], '\n') >= 0 {
+		return nil
+	}
+	return prev
+}
+
+func appendLinesToParagraph(src []byte, para *ast.Paragraph, extra []text.Segment) {
+	lines := slices.Clone(para.Source())
+	prevStop := lines[len(lines)-1].Stop
+	ensureParagraphSoftBreak(para, prevStop-1)
+	para.SetSource(append(lines, extra...))
+	appendTextLeaves(src, para, extra)
+}
+
+func ensureParagraphSoftBreak(para *ast.Paragraph, nlPos int) {
+	if last, ok := para.LastChild().(*ast.Text); ok {
+		last.SetSoftLineBreak(true)
+		return
+	}
+	br := ast.NewText(text.NewSingleLineValueFromIndex(text.NewIndex(nlPos, nlPos), text.IdentityDecoder))
+	br.SetSoftLineBreak(true)
+	para.AppendChild(br)
+}
+
+func appendTextLeaves(src []byte, para *ast.Paragraph, segs []text.Segment) {
+	for i, seg := range segs {
 		stop := len(bytes.TrimRight(src[seg.Start:seg.Stop], "\n")) + seg.Start
 		leaf := ast.NewText(text.NewSingleLineValueFromIndex(text.NewIndex(seg.Start, stop), text.NewDecoder()))
-		leaf.SetSoftLineBreak(i+1 < len(all))
+		leaf.SetSoftLineBreak(i+1 < len(segs))
 		para.AppendChild(leaf)
 	}
-	dm.Parent().ReplaceChild(dm, para)
 }
 
 func promoteMathFences(src []byte, doc ast.Node, pc *fragmentContext) {
@@ -577,7 +637,7 @@ func (s inlineMathScan) parseAlpha(window []byte) ast.Node {
 			return s.finishClosedAlpha(i)
 		}
 	}
-	if s.beforeCode || s.fc.inActivePendingLabel(s.parent, s.seg.Start) {
+	if s.beforeCode || s.fc.inProtectedLabel(s.parent, s.seg.Start) {
 		return nil
 	}
 	return healOpenAlphaMath(s.content, s.seg.Start, s.block, s.fc)

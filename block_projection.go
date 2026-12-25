@@ -239,6 +239,9 @@ func (p projection) codeRuns(lines []text.Segment) []Run {
 		if seg.Padding > 0 {
 			start--
 		}
+		if start == seg.Stop && seg.Padding == 0 {
+			continue
+		}
 		runs = append(runs, Run{Kind: Text, Span: p.span(start, seg.Stop), Text: displayText(seg.Str(p.src))})
 	}
 	return runs

@@ -21,14 +21,16 @@ const (
 	maxDepth          = 128
 	maxTableCells     = 16 << 10
 	maxReferenceBytes = 256 << 10
+	tableSpace        = " \t\r\n"
 )
 
 var (
 	errFragmentLimit = errors.New("marksani: fragment expansion limit")
 	fragmentParser   = parser.New(
-		parser.WithExtensions(inline.NewParser(), extension.NewTableParser(), extension.NewTaskListItemParser()),
+		parser.WithExtensions(inline.NewParser(), extension.NewTableParser()),
 		parser.WithBlockParsers(util.Prioritized[parser.BlockParser](displayMathBlockParser{}, 550)),
 		parser.WithInlineParsers(
+			util.Prioritized[parser.InlineParser](paragraphTaskParser{}, 0),
 			util.Prioritized[parser.InlineParser](tableCodeParser{parser.NewCodeSpanParser()}, 99),
 			util.Prioritized[parser.InlineParser](pendingLinkParser{}, 199),
 			util.Prioritized[parser.InlineParser](incompleteHTMLParser{}, 301),
@@ -141,18 +143,20 @@ func postProcessFragment(src []byte, doc ast.Node, pc *fragmentContext) {
 
 type fragmentContext struct {
 	parser.Context
-	tableCells     int
-	referenceBytes int
-	heal           bool
-	frontier       int
-	activePending  *pendingOpen
-	pendingTails   map[ast.Node]pendingTail
-	customTables   []*extast.Table
-	delimRuns      map[ast.Node]int
-	pushedDelims   map[ast.Node][]delimRecord
-	missingCloser  map[string]bool
-	codeRanges     map[ast.Node][][2]int
-	invalidDollars map[int]bool
+	tableCells        int
+	referenceBytes    int
+	heal              bool
+	frontier          int
+	activePending     *pendingOpen
+	closedLabelParent ast.Node
+	closedLabelEnd    int
+	pendingTails      map[ast.Node]pendingTail
+	customTables      []*extast.Table
+	delimRuns         map[ast.Node]int
+	pushedDelims      map[ast.Node][]delimRecord
+	missingCloser     map[string]bool
+	codeRanges        map[ast.Node][][2]int
+	invalidDollars    map[int]bool
 }
 
 func newFragmentContext(src []byte, heal bool) *fragmentContext {
@@ -185,12 +189,11 @@ func delimiterColumns(line []byte) int {
 	if width, _ := util.IndentWidth(line, 0); width > 3 || bytes.IndexByte(line, '-') < 0 || len(bytes.Trim(line, "-")) == 0 {
 		return 0
 	}
-	const whitespace = " \t\r\n"
-	line = bytes.Trim(line, whitespace)
+	line = bytes.Trim(line, tableSpace)
 	line = bytes.TrimSuffix(bytes.TrimPrefix(line, []byte("|")), []byte("|"))
 	columns := 0
 	for cell := range bytes.SplitSeq(line, []byte("|")) {
-		cell = bytes.Trim(cell, whitespace)
+		cell = bytes.Trim(cell, tableSpace)
 		cell = bytes.TrimSuffix(bytes.TrimPrefix(cell, []byte(":")), []byte(":"))
 		if len(cell) == 0 || len(bytes.Trim(cell, "-")) != 0 {
 			return 0
