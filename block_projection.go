@@ -195,8 +195,7 @@ func (p projection) codeBlock(node *ast.CodeBlock, limit int) Block {
 		language, _ := node.Language(p.src)
 		block.Language = displayText(language)
 		block.Fence = OpenFence
-		closer := bytes.TrimLeft(p.src[end:limit], " \t>")
-		if bytes.HasPrefix(closer, p.src[start:start+width]) {
+		if end < limit && hasClosingFence(p.src[end:limit], p.src[start], width) {
 			block.Fence = ClosedFence
 			end = p.lineEnd(end)
 		}

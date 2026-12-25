@@ -286,7 +286,7 @@ func (pc *fragmentContext) isInvalidDollar(pos int) bool {
 	return pc.invalidDollars[pos]
 }
 
-func finalizeDisplayMath(src []byte, doc ast.Node, heal bool) {
+func finalizeDisplayMath(src []byte, doc ast.Node, pc *fragmentContext) {
 	var nodes []*displayMathNode
 	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if dm, ok := node.(*displayMathNode); entering && ok {
@@ -295,8 +295,12 @@ func finalizeDisplayMath(src []byte, doc ast.Node, heal bool) {
 		return ast.WalkContinue, nil
 	})
 	for _, dm := range nodes {
-		normalizeDisplayMath(src, dm, heal)
+		normalizeDisplayMath(src, dm, pc.canHealSpan(src, dm.spanStart, dm.spanEnd))
 	}
+}
+
+func (pc *fragmentContext) canHealSpan(src []byte, start, stop int) bool {
+	return pc.heal && segmentReachesFrontier(src, text.NewSegment(start, stop), pc.frontier)
 }
 
 func normalizeDisplayMath(src []byte, dm *displayMathNode, heal bool) {
@@ -307,6 +311,7 @@ func normalizeDisplayMath(src []byte, dm *displayMathNode, heal bool) {
 	trimTrailingMathNewline(src, dm)
 	if !dm.closed && dm.closer == "$$" {
 		stripPartialClosingDollar(src, dm)
+		trimTrailingMathNewline(src, dm)
 	}
 	if !hasVisibleSegments(src, dm.segments) {
 		revertDisplayMathToParagraph(src, dm)
@@ -321,6 +326,7 @@ func trimTrailingMathNewline(src []byte, dm *displayMathNode) {
 	if last.Stop > last.Start && src[last.Stop-1] == '\n' {
 		last.Stop--
 	}
+	dropEmptyLastSegment(dm)
 }
 
 func stripPartialClosingDollar(src []byte, dm *displayMathNode) {
@@ -333,6 +339,13 @@ func stripPartialClosingDollar(src []byte, dm *displayMathNode) {
 		if len(body) < 2 || body[len(body)-2] != '$' {
 			last.Stop--
 		}
+	}
+	dropEmptyLastSegment(dm)
+}
+
+func dropEmptyLastSegment(dm *displayMathNode) {
+	if n := len(dm.segments); n > 0 && dm.segments[n-1].Start == dm.segments[n-1].Stop {
+		dm.segments = dm.segments[:n-1]
 	}
 }
 
@@ -362,7 +375,7 @@ func revertDisplayMathToParagraph(src []byte, dm *displayMathNode) {
 	dm.Parent().ReplaceChild(dm, para)
 }
 
-func promoteMathFences(src []byte, doc ast.Node, heal bool) {
+func promoteMathFences(src []byte, doc ast.Node, pc *fragmentContext) {
 	var fences []*ast.CodeBlock
 	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if cb, ok := node.(*ast.CodeBlock); entering && ok && cb.CodeBlockKind == ast.CodeBlockKindFenced {
@@ -373,7 +386,7 @@ func promoteMathFences(src []byte, doc ast.Node, heal bool) {
 		return ast.WalkContinue, nil
 	})
 	for _, cb := range fences {
-		convertMathFence(src, cb, heal)
+		convertMathFence(src, cb, pc)
 	}
 }
 
@@ -386,7 +399,7 @@ func isMathLanguage(lang string) bool {
 	}
 }
 
-func convertMathFence(src []byte, cb *ast.CodeBlock, heal bool) {
+func convertMathFence(src []byte, cb *ast.CodeBlock, pc *fragmentContext) {
 	start := cb.Pos()
 	lines := slices.Clone(cb.Value.Segments())
 	end := lineEndAt(src, start)
@@ -395,9 +408,8 @@ func convertMathFence(src []byte, cb *ast.CodeBlock, heal bool) {
 	}
 	width := util.TrimLeftLength(src[start:], src[start:start+1])
 	limit := fenceCloseLimit(src, cb)
-	closer := bytes.TrimLeft(src[end:limit], " \t>")
-	closed := bytes.HasPrefix(closer, src[start:start+width])
-	if !closed && !heal {
+	closed := end < limit && hasClosingFence(src[end:limit], src[start], width)
+	if !closed && !pc.canHealSpan(src, start, end) {
 		return
 	}
 	if closed {
@@ -410,12 +422,25 @@ func convertMathFence(src []byte, cb *ast.CodeBlock, heal bool) {
 	cb.Parent().ReplaceChild(cb, dm)
 }
 
-func fenceCloseLimit(src []byte, cb *ast.CodeBlock) int {
-	if next := sourceGroupEnd(cb).NextSibling(); next != nil {
-		pos := sourceGroupEnd(next).Pos()
-		return bytes.LastIndexByte(src[:pos], '\n') + 1
+func hasClosingFence(region []byte, ch byte, width int) bool {
+	line := region[:lineEndAt(region, 0)]
+	closer := bytes.TrimLeft(line, " \t>")
+	if len(closer) < width {
+		return false
 	}
-	return len(src)
+	rest := closer[util.TrimLeftLength(closer, []byte{ch}):]
+	return len(closer)-len(rest) >= width && len(bytes.Trim(rest, " \t\r\n")) == 0
+}
+
+func fenceCloseLimit(src []byte, cb *ast.CodeBlock) int {
+	limit := len(src)
+	for cur := ast.Node(cb); cur != nil; cur = cur.Parent() {
+		if next := sourceGroupEnd(cur).NextSibling(); next != nil {
+			pos := sourceGroupEnd(next).Pos()
+			limit = min(limit, bytes.LastIndexByte(src[:pos], '\n')+1)
+		}
+	}
+	return limit
 }
 
 func lineEndAt(src []byte, start int) int {
