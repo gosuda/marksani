@@ -8,12 +8,16 @@ import (
 	"github.com/clipperhouse/displaywidth"
 )
 
+type Expression interface {
+	Parts() (kind, value string, children []Expression)
+}
+
 type Verdict uint8
 
 const (
-	Exact Verdict = iota + 1
+	Cannot Verdict = iota
 	Approximate
-	Cannot
+	Exact
 )
 
 type Reading struct {
@@ -22,89 +26,79 @@ type Reading struct {
 	Verdict Verdict
 }
 
-type Expression interface {
-	Parts() (kind, value string, children []Expression)
+type reader struct {
+	remaining int
+	verdict   Verdict
 }
 
-func Cells(s string) int {
-	return displaywidth.Options{EastAsianWidth: false}.String(s)
-}
-
-func Linearize(source string, root Expression) Reading {
-	raw := Reading{Text: source, Cells: Cells(source), Verdict: Cannot}
-	if root == nil {
-		return raw
+func Linearize(source string, expression Expression) Reading {
+	r := reader{4096, Exact}
+	text := source
+	if expression != nil {
+		result := r.read(expression, 0)
+		if result.text == "" {
+			r.verdict = Cannot
+		} else {
+			text = result.text
+		}
 	}
-	out := render(root, 0)
-	if out.verdict == Cannot || out.text == "" {
-		return raw
-	}
-	return Reading{Text: out.text, Cells: Cells(out.text), Verdict: out.verdict}
+	return Reading{text, displaywidth.Options{}.String(text), r.verdict}
 }
-
-const maxTreeDepth = 64
 
 type fragment struct {
 	text                         string
-	verdict                      Verdict
 	compound                     bool
 	sup, sub                     bool
 	startsOperator, endsOperator bool
 }
 
-func fail() fragment { return fragment{verdict: Cannot} }
-
-func worst(a, b Verdict) Verdict {
-	if a > b {
-		return a
+func (f fragment) grouped() string {
+	if f.compound {
+		return "(" + f.text + ")"
 	}
-	return b
+	return f.text
 }
 
-func render(node Expression, depth int) fragment {
-	if node == nil || depth > maxTreeDepth {
-		return fail()
+func (f fragment) rootArgument() string {
+	if strings.Contains(f.text, ",") {
+		return f.grouped()
 	}
-	kind, value, children := node.Parts()
+	return f.text
+}
+
+func (r *reader) read(e Expression, depth int) fragment {
+	if depth >= 32 || e == nil || r.remaining <= 0 {
+		return fragment{}
+	}
+	kind, value, children := e.Parts()
+	if len(kind) > 16 || len(value) >= r.remaining {
+		return fragment{}
+	}
+	r.remaining -= 1 + len(value)
+	if len(children) > r.remaining {
+		return fragment{}
+	}
+	return r.node(kind, value, children, depth)
+}
+
+func (r *reader) node(kind, value string, children []Expression, depth int) fragment {
 	if len(children) == 0 {
 		return leaf(kind, value)
 	}
-	parts := make([]fragment, len(children))
-	grade := Exact
-	for i, child := range children {
-		parts[i] = render(child, depth+1)
-		if parts[i].verdict == Cannot {
-			return fail()
-		}
-		grade = worst(grade, parts[i].verdict)
+	if kind == "row" {
+		return r.row(children, depth+1)
 	}
-	return combine(kind, parts, grade)
-}
-
-func combine(kind string, parts []fragment, grade Verdict) fragment {
-	switch kind {
-	case "row":
-		return join(parts, grade)
-	case "group":
-		if len(parts) == 1 {
-			return fragment{text: "(" + parts[0].text + ")", verdict: grade}
-		}
-	case "fraction":
-		if len(parts) == 2 {
-			return fraction(parts[0], parts[1], grade)
-		}
-	case "root":
-		return radical(parts, grade)
-	case "sup":
-		if len(parts) == 2 {
-			return script(parts[0], parts[1], grade, super, "^", true)
-		}
-	case "sub":
-		if len(parts) == 2 {
-			return script(parts[0], parts[1], grade, sub, "_", false)
-		}
+	if len(children) > 2 {
+		return fragment{}
 	}
-	return fail()
+	first := r.read(children[0], depth+1)
+	if first.text == "" {
+		return fragment{}
+	}
+	if len(children) == 1 {
+		return unary(kind, first)
+	}
+	return r.binary(kind, first, r.read(children[1], depth+1))
 }
 
 func unsafeAtom(ch rune) bool {
@@ -119,8 +113,8 @@ func validOperator(value string) bool {
 	return value != "" && validAtom(value)
 }
 
-func isWordOperator(name string) bool {
-	return name != "" && (name[0] >= 'A' && name[0] <= 'Z' || name[0] >= 'a' && name[0] <= 'z')
+func isWordOperator(text string) bool {
+	return text != "" && (text[0] >= 'A' && text[0] <= 'Z' || text[0] >= 'a' && text[0] <= 'z')
 }
 
 func leaf(kind, value string) fragment {
@@ -128,8 +122,8 @@ func leaf(kind, value string) fragment {
 	case "symbol":
 		name := strings.TrimPrefix(value, `\`)
 		text := symbols[name]
-		operator := text != "" && text == name && isWordOperator(name)
-		return fragment{text: text, startsOperator: operator, endsOperator: operator}
+		op := isWordOperator(text)
+		return fragment{text: text, startsOperator: op, endsOperator: op}
 	case "operator":
 		if validOperator(value) {
 			return fragment{text: value, startsOperator: true, endsOperator: true}
@@ -139,129 +133,110 @@ func leaf(kind, value string) fragment {
 			return fragment{text: value, compound: strings.ContainsAny(value, "+-−*=<>±×÷, ")}
 		}
 	}
-	return fail()
+	return fragment{}
 }
 
-func join(parts []fragment, grade Verdict) fragment {
+func operatorBoundary(left, right fragment, previous, first rune) bool {
+	return left.endsOperator && (unicode.IsLetter(first) || unicode.IsNumber(first)) ||
+		right.startsOperator && (unicode.IsLetter(previous) || unicode.IsNumber(previous))
+}
+
+func (r *reader) row(children []Expression, depth int) fragment {
 	var out strings.Builder
-	compound := false
-	for i, part := range parts {
-		if i > 0 && needsOperatorSpace(parts[i-1], part) {
+	var previous rune
+	result := fragment{compound: true}
+	for _, e := range children {
+		f := r.read(e, depth)
+		if f.text == "" || len(children) == 1 {
+			return f
+		}
+		text := f.text
+		if strings.Contains(text, "/") && f.compound {
+			text = f.grouped()
+			f.startsOperator, f.endsOperator = false, false
+		}
+		first, _ := utf8.DecodeRuneInString(text)
+		if out.Len() == 0 {
+			result.startsOperator = f.startsOperator
+		} else if operatorBoundary(result, f, previous, first) {
 			out.WriteByte(' ')
-			compound = true
 		}
-		out.WriteString(part.text)
-		compound = compound || part.compound
+		out.WriteString(text)
+		previous, _ = utf8.DecodeLastRuneInString(text)
+		result.endsOperator = f.endsOperator
 	}
-	return fragment{
-		text:           out.String(),
-		verdict:        grade,
-		compound:       compound,
-		startsOperator: parts[0].startsOperator,
-		endsOperator:   parts[len(parts)-1].endsOperator,
+	result.text = out.String()
+	return result
+}
+
+func unary(kind string, f fragment) fragment {
+	switch kind {
+	case "root":
+		return fragment{text: "√(" + f.text + ")"}
+	case "group":
+		return fragment{text: "(" + f.text + ")"}
 	}
+	return fragment{}
 }
 
-func needsOperatorSpace(left, right fragment) bool {
-	if left.endsOperator && startsOperand(right.text) {
-		return true
+func (r *reader) binary(kind string, a, b fragment) fragment {
+	if b.text == "" {
+		return fragment{}
 	}
-	return right.startsOperator && endsOperand(left.text)
-}
-
-func startsOperand(s string) bool {
-	r, _ := utf8.DecodeRuneInString(s)
-	return operandBoundary(r)
-}
-
-func endsOperand(s string) bool {
-	r, _ := utf8.DecodeLastRuneInString(s)
-	return operandBoundary(r)
-}
-
-func operandBoundary(r rune) bool {
-	return r != utf8.RuneError && (unicode.IsLetter(r) || unicode.IsNumber(r))
-}
-
-func groupOperand(part fragment) string {
-	if part.compound || part.sup || part.sub {
-		return "(" + part.text + ")"
+	switch kind {
+	case "fraction":
+		r.verdict = Approximate
+		return fragment{text: a.grouped() + "/" + b.grouped(), compound: true}
+	case "root":
+		r.verdict = Approximate
+		return fragment{text: "root(" + a.rootArgument() + "," + b.rootArgument() + ")"}
+	case "sup":
+		return r.script(a, b, "^", super)
+	case "sub":
+		return r.script(a, b, "_", sub)
 	}
-	return part.text
+	return fragment{}
 }
 
-func fraction(num, den fragment, grade Verdict) fragment {
-	return fragment{
-		text:     groupOperand(num) + "/" + groupOperand(den),
-		verdict:  worst(grade, Approximate),
-		compound: true,
-	}
-}
-
-func radical(parts []fragment, grade Verdict) fragment {
-	if len(parts) == 1 {
-		body := parts[0].text
-		if utf8.RuneCountInString(body) > 1 {
-			body = "(" + body + ")"
+func (r *reader) script(a, b fragment, mark string, glyphs map[rune]rune) fragment {
+	result := fragment{sup: a.sup, sub: a.sub}
+	if mark == "^" {
+		if a.sup {
+			return fragment{}
 		}
-		return fragment{text: "√" + body, verdict: grade}
-	}
-	if len(parts) == 2 {
-		return fragment{
-			text:    "root(" + commaSafe(parts[0]) + "," + commaSafe(parts[1]) + ")",
-			verdict: worst(grade, Approximate),
+		result.sup = true
+	} else {
+		if a.sub {
+			return fragment{}
 		}
+		result.sub = true
 	}
-	return fail()
-}
-
-func commaSafe(part fragment) string {
-	if strings.ContainsRune(part.text, ',') {
-		return "(" + part.text + ")"
+	if !a.compound {
+		result.startsOperator, result.endsOperator = a.startsOperator, a.endsOperator
 	}
-	return part.text
-}
-
-func script(base, arg fragment, grade Verdict, table map[rune]rune, mark string, isSup bool) fragment {
-	target := groupScript(base, isSup)
-	mapped, ok := translate(arg.text, table)
-	out := fragment{verdict: grade, sup: base.sup || isSup, sub: base.sub || !isSup, startsOperator: base.startsOperator}
-	if ok && mapped != "" {
-		out.text = target + mapped
-		return out
-	}
-	out.text = target + mark + "{" + arg.text + "}"
-	out.verdict = worst(grade, Approximate)
-	return out
-}
-
-func groupScript(base fragment, isSup bool) string {
-	if base.compound || base.endsOperator || (isSup && base.sup) || (!isSup && base.sub) {
-		return "(" + base.text + ")"
-	}
-	return base.text
-}
-
-func translate(s string, table map[rune]rune) (string, bool) {
 	var out strings.Builder
-	for _, r := range s {
-		m, ok := table[r]
+	out.WriteString(a.grouped())
+	for _, ch := range b.text {
+		glyph, ok := glyphs[ch]
 		if !ok {
-			return "", false
+			r.verdict = Approximate
+			result.text = a.grouped() + mark + "(" + b.text + ")"
+			return result
 		}
-		out.WriteRune(m)
+		out.WriteRune(glyph)
 	}
-	return out.String(), true
+	result.text = out.String()
+	return result
 }
 
 func alphabet(from, to string) map[rune]rune {
-	src := []rune(from)
-	dst := []rune(to)
-	m := make(map[rune]rune, len(src))
-	for i, r := range src {
-		m[r] = dst[i]
+	result := make(map[rune]rune, len(from))
+	for _, letter := range from {
+		glyph, n := utf8.DecodeRuneInString(to)
+		result[letter] = glyph
+		to = to[n:]
 	}
-	return m
+	return result
 }
 
 var (
