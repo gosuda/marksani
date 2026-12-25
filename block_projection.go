@@ -27,7 +27,7 @@ func (p projection) appendChildren(blocks []Block, parent ast.Node, end int) []B
 			limit = bytes.LastIndexByte(p.src[:start], '\n') + 1
 		}
 		if node != last {
-			start := p.literalStart(parent, last.Pos())
+			start := p.containerContentStart(parent, last.Pos())
 			stop := p.containerEnd(node, limit)
 			blocks = append(blocks, literalBlock(p.span(start, stop), p.src[start:stop]))
 			node = last
@@ -40,7 +40,7 @@ func (p projection) appendChildren(blocks []Block, parent ast.Node, end int) []B
 	return blocks
 }
 
-func (p projection) literalStart(parent ast.Node, content int) int {
+func (p projection) containerContentStart(parent ast.Node, content int) int {
 	line := bytes.LastIndexByte(p.src[:content], '\n') + 1
 	if parent.Kind() == ast.KindDocument {
 		return line
@@ -189,13 +189,10 @@ func (p projection) codeBlock(node *ast.CodeBlock, limit int) Block {
 		end = lines[len(lines)-1].Stop
 	}
 	if node.CodeBlockKind == ast.CodeBlockKindIndented {
-		start = p.codeIndentStart(lines[0])
+		start = max(p.codeIndentStart(lines[0]), p.containerContentStart(node.Parent(), lines[0].Start))
 	} else {
 		width := util.TrimLeftLength(p.src[start:], p.src[start:start+1])
-		language, found := node.Language(p.src)
-		if !found {
-			language = string(bytes.Trim(p.src[start+width:p.lineEnd(start)], " \t\r\n\v\f"))
-		}
+		language, _ := node.Language(p.src)
 		block.Language = displayText(language)
 		block.Fence = OpenFence
 		closer := bytes.TrimLeft(p.src[end:limit], " \t>")

@@ -143,4 +143,4 @@ Work on a branch and open a pull request. For rendering changes, include the Mar
 
 ## License
 
-Marksani is licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) and [LICENSES](LICENSES) for third-party notices and license texts.
+[Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.

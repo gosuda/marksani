@@ -167,8 +167,9 @@ func displayMathEnvName(trimmed []byte) (string, bool) {
 	switch name {
 	case "equation", "equation*", "align", "align*", "gather", "gather*":
 		return name, true
+	default:
+		return "", false
 	}
-	return "", false
 }
 
 func tryMultilineDisplayMath(src []byte, seg text.Segment, pos int, fc *fragmentContext) *displayMathNode {
@@ -321,8 +322,9 @@ func isMathLanguage(lang string) bool {
 	switch strings.ToLower(lang) {
 	case "math", "latex", "tex", "katex":
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 func convertMathFence(src []byte, cb *ast.CodeBlock, heal bool) {
@@ -395,16 +397,15 @@ func parseParenInlineMath(line []byte, base int, block text.Reader) ast.Node {
 
 func findParenMathClose(content []byte) int {
 	for i := 2; i < len(content); i++ {
-		if content[i] == '`' {
+		switch content[i] {
+		case '`':
 			return -1
+		case '\\':
+			if i+1 < len(content) && content[i+1] == ')' {
+				return i
+			}
+			i++
 		}
-		if content[i] != '\\' {
-			continue
-		}
-		if i+1 < len(content) && content[i+1] == ')' {
-			return i
-		}
-		i++
 	}
 	return -1
 }
@@ -527,11 +528,10 @@ func nextUnescapedDollar(content []byte, from int) int {
 
 func hasUnescapedDollar(body []byte) bool {
 	for i := 0; i < len(body); i++ {
-		if body[i] == '\\' {
+		switch body[i] {
+		case '\\':
 			i++
-			continue
-		}
-		if body[i] == '$' {
+		case '$':
 			return true
 		}
 	}
@@ -598,6 +598,7 @@ func insideLinkOrImage(node ast.Node) bool {
 		switch p.(type) {
 		case *ast.Link, *ast.Image, *pendingLinkNode, *pendingImageNode:
 			return true
+		default:
 		}
 	}
 	return false
@@ -631,7 +632,7 @@ func renderInlineMathHTML(w io.Writer, src []byte, node ast.Node, entering bool,
 		return ast.WalkContinue, nil
 	}
 	im := node.(*inlineMathNode)
-	text := displayText(string(src[im.bodyStart:im.bodyStop]))
-	_, err := io.WriteString(w, `<span class="math-inline">`+html.EscapeString(text)+"</span>")
+	body := displayText(string(src[im.bodyStart:im.bodyStop]))
+	_, err := io.WriteString(w, `<span class="math-inline">`+html.EscapeString(body)+"</span>")
 	return ast.WalkSkipChildren, err
 }
