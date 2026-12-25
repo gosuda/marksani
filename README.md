@@ -59,19 +59,20 @@ This prints `& &amp;`: the visible character and its original spelling. All span
 | --- | --- |
 | `Paragraph`, `Heading`, `Rule` | `Paragraph` and `Heading` carry `Runs`; `Heading` also has `Level`, and a rule has no content |
 | `Quote`, `OrderedList`, `UnorderedList`, `ListItem` | `Children`. Lists carry `Tight`, ordered lists also carry `Start`. A list item's `Task` is `TaskOpen`, `TaskDone` or empty for an ordinary item. |
-| `Table` | Contains a `TableHeader` then `TableRow` entries, with `TableCell` children each holding `Align` and `Runs` |
+| `Table` | Contains a `TableHeader` then `TableRow` entries, with `TableCell` children each holding `Align` and `Runs`. Unescaped pipes inside matched inline code spans stay inside the cell. |
 | `CodeBlock` | `Language`, `Fence` (`OpenFence` or `ClosedFence`; zero for indented code), and `Runs` without fence markers |
+| `DisplayMath` | `Runs` containing the TeX formula body without `$`, `\[`, `\begin` or fence delimiters |
 | `Literal` | Readable source when a limit is reached or when block ranges cannot be put in source order |
 
 A literal block keeps the first line’s indentation but excludes an enclosing quote or list marker and its separator.
 
-`Run.Kind` distinguishes `Text`, `InlineCode`, `SoftBreak`, `HardBreak` and `Image`. Combine `Strong`, `Emphasis` and `Strike` as bits in `Style`. A terminal chooses its own wrapping and attributes. A GUI can retain the same runs for shaping, accessibility and hit testing.
+`Run.Kind` distinguishes `Text`, `InlineCode`, `InlineMath`, `SoftBreak`, `HardBreak`, `Image` and (in an unfinished preview) `PendingImage`. Combine `Strong`, `Emphasis` and `Strike` as bits in `Style`. In an unfinished preview, `Run.PendingLink` marks a `[label](...` run whose destination has not closed yet while keeping `Run.Link` empty. A terminal chooses its own wrapping and attributes. A GUI can retain the same runs for shaping, accessibility and hit testing.
 
 Raw HTML tags do not become controls. Marksani never opens a link or fetches an image. Only absolute HTTP and HTTPS destinations can populate `Link` or `ImageURL`. Treat text and targets as data, not HTML, terminal escapes or permission to open a resource.
 
-For a nonempty `Run.Link`, group runs by `Run.LinkStart` within the document. It identifies the original opening bracket or angle bracket by byte offset. Two adjacent links can have the same destination. A single styled label can have several runs separated by markup. Preserve the offset across line wrapping and use the individual `Span` values for selection. See the [hit testing example](document_consumer_test.go).
+For a nonempty `Run.Link` (or when `Run.PendingLink` is set), group runs by `Run.LinkStart` within the document. It identifies the original opening bracket or angle bracket by byte offset. Two adjacent links can have the same destination. A single styled label can have several runs separated by markup. Preserve the offset across line wrapping and use the individual `Span` values for selection. See the [hit testing example](document_consumer_test.go).
 
-`LinkStart` adds a field to `Run`. Use keyed fields in `Run` literals. Positional literals need to be updated.
+`LinkStart` and `PendingLink` add fields to `Run`. Use keyed fields in `Run` literals. Positional literals need to be updated.
 
 ## Display a stream
 
@@ -98,7 +99,7 @@ func main() {
 }
 ```
 
-`Committed` is the **entire stable prefix**, not a delta. Append only the part past the previous prefix length. Replace the preview with `Tail`. Snapshots stay valid after later writes. `Finish` sets `Final` and returns the same result on repeat calls. Further writes return `marksani.ErrClosed`.
+`Committed` is the **entire stable prefix**, not a delta. Append only the part past the previous prefix length. Replace the preview with `Tail`. While the stream is still open, `Tail` (and the one-shot `Preview` and `PreviewBlocks` helpers) applies provisional `H1`–`H24` self-healing repairs at the active frontier—closing unfinished emphasis, strikes, inline code, links, images, and math, hiding incomplete trailing HTML tags, and stabilizing tentative setext underlines, list comparisons, and header-plus-row partial tables—without altering `Source()` or any committed bytes. Snapshots stay valid after later writes. `Finish` sets `Final`, drops provisional repairs so the output matches `Render` and `Blocks`, and returns the same result on repeat calls. Further writes return `marksani.ErrClosed`.
 
 `Write` copies the input. `Source()` returns a separate copy of all original bytes, including invalid UTF-8 and incomplete markup. Use it for copy or save, not the displayed HTML. Keep each stream on one goroutine and do not copy it after the first write. Separate streams and calls to `Render` can run concurrently.
 
@@ -114,7 +115,9 @@ A fence can look closed at the end of a chunk. If the next chunk adds text on th
 
 ## Markdown and limits
 
-The renderer accepts LF, CRLF and bare CR. Ranges refer to the original bytes, including both bytes of CRLF. A trailing CR can still pair with the next byte. Ordinary paragraphs and headings can become stable after a blank line, including a line of only spaces or tabs. A comparison such as `x < y` permits a commit at that boundary. A later line can change the meaning of a list, a reference link, or a code block. Marksani conservatively keeps those regions in the preview until the end of input or the size limit. An unfinished delimiter never adds characters to the source.
+The renderer accepts LF, CRLF and bare CR. Ranges refer to the original bytes, including both bytes of CRLF. A trailing CR can still pair with the next byte. Ordinary paragraphs and headings can become stable after a blank line, including a line of only spaces or tabs. A comparison such as `x < y` permits a commit at that boundary. A later line can change the meaning of a list, a reference link, a multiline math block, or a code block. Marksani conservatively keeps those regions in the preview until the end of input or the size limit. An unfinished delimiter never adds characters to the source.
+
+Inline math recognizes `$...$` (with currency, numeric, shell-variable, backtick, link, and 4 KiB guards) and `\(...\)`, rendering `<span class="math-inline">...</span>` in HTML and `InlineMath` runs in blocks. Display math recognizes `$$...$$`, `\[...\]`, `\begin{equation|equation*|align|align*|gather|gather*}...\end{...}`, and `math`, `latex`, `tex`, or `katex` fenced blocks, rendering `<div class="math-display">...</div>` in HTML and `DisplayMath` blocks.
 
 The parser receives at most 32 KiB at once. If a pending region exceeds this limit, HTML uses escaped literal text in bounded pieces through the next empty line, while the structured reader uses literal blocks. Markdown resumes after that line. References do not cross a literal fallback. The limit applies to pending text, not the whole document.
 
@@ -127,10 +130,10 @@ Raw HTML is disabled. Treat links and image locations as external content. Rende
 ## Optional packages
 
 - [Diagram fences](diagram/README.md): D2 and Mermaid adapters live in separate Go modules. Treat their SVG output as untrusted.
-- [Math](math/README.md): parse and lay out math with caller-supplied fonts.
+- [Math](math/README.md): parse and lay out math with caller-supplied fonts, or expose `Formula.Term()` for terminal linearization.
 - [Terminal math](termmath/README.md): choose terminal output based on available capabilities.
 
-The root renderer does not invoke these packages. A diagram fence renders as code.
+The root renderer emits raw TeX inside `InlineMath` and `DisplayMath` without invoking the font layout engine; callers can pass those spans to `math.Parse` and `termmath.Linearize`. A diagram fence renders as code.
 
 ## Development
 

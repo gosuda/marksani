@@ -29,8 +29,8 @@ func checkPrefix(t *testing.T, stream *marksani.Stream, src, committed string) s
 	if view != whole.Snapshot() || view != stream.Snapshot() {
 		t.Fatalf("snapshot depends on chunking or observation at byte %d", len(src))
 	}
-	if view.Committed+view.Tail != marksani.Render([]byte(src)) {
-		t.Fatalf("preview disagrees with Render at byte %d", len(src))
+	if view.Committed+view.Tail != marksani.Preview([]byte(src)) {
+		t.Fatalf("preview disagrees with Preview at byte %d", len(src))
 	}
 	return view.Committed
 }

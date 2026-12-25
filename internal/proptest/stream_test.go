@@ -81,7 +81,7 @@ func (d *delivery) checkHTML(t *testing.T, src []byte) {
 	if view != html.Snapshot() || view != d.html.Snapshot() || !strings.HasPrefix(view.Committed, d.committed) {
 		t.Fatalf("HTML commit or tail changed at byte %d", len(src))
 	}
-	if view.Committed+view.Tail != marksani.Render(src) {
+	if view.Committed+view.Tail != marksani.Preview(src) {
 		t.Fatalf("HTML preview differs from batch at byte %d", len(src))
 	}
 	d.committed = view.Committed
@@ -117,7 +117,11 @@ func (d *delivery) accept(p marksani.Patch, src []byte, final bool) bool {
 		return false
 	}
 	d.sealed = append(d.sealed, p.Sealed...)
-	return reflect.DeepEqual(slices.Concat(d.sealed, p.Tail), marksani.Blocks(src))
+	want := marksani.PreviewBlocks(src)
+	if final {
+		want = marksani.Blocks(src)
+	}
+	return reflect.DeepEqual(slices.Concat(d.sealed, p.Tail), want)
 }
 
 func (d *delivery) checkSource(t *testing.T, src []byte) {

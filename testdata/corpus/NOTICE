@@ -9,11 +9,11 @@ https://raw.githubusercontent.com/github/cmark-gfm/7fe8904ee31fa24b772ae565c4908
 7d8e5814befec287ac116786d81ff14e0adc9b13295b4494649e995408fd871c
 
 The hexadecimal line below each source URL is its SHA-256 digest.
-The mendmark authors selected the CommonMark examples and the GFM table,
+The Marksani authors selected the CommonMark examples and the GFM table,
 task list, strikethrough and extended autolink examples, converted them
 to JSON Lines and added semantic trees derived from the HTML answers.
 These adaptations retain CC BY-SA 4.0. See LICENSES/CC-BY-SA-4.0.txt or
 https://creativecommons.org/licenses/by-sa/4.0/.
 
 cjk.jsonl, fences.jsonl, healing.jsonl, math.jsonl and tables.jsonl are
-original examples by the mendmark authors under Apache-2.0 (../../LICENSE).
+original examples by the Marksani authors under Apache-2.0 (../../LICENSE).

@@ -105,15 +105,31 @@ func unsafeAtom(ch rune) bool {
 	return ch == '/' || unicode.In(ch, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
+func validAtom(value string) bool {
+	return utf8.ValidString(value) && strings.IndexFunc(value, unsafeAtom) < 0
+}
+
+func validOperator(value string) bool {
+	return value != "" && validAtom(value)
+}
+
+func isWordOperator(text string) bool {
+	return text != "" && (text[0] >= 'A' && text[0] <= 'Z' || text[0] >= 'a' && text[0] <= 'z')
+}
+
 func leaf(kind, value string) fragment {
 	switch kind {
 	case "symbol":
 		name := strings.TrimPrefix(value, `\`)
 		text := symbols[name]
-		operator := text != "" && text == name
-		return fragment{text: text, startsOperator: operator, endsOperator: operator}
+		op := isWordOperator(text)
+		return fragment{text: text, startsOperator: op, endsOperator: op}
+	case "operator":
+		if validOperator(value) {
+			return fragment{text: value, startsOperator: true, endsOperator: true}
+		}
 	case "atom":
-		if utf8.ValidString(value) && strings.IndexFunc(value, unsafeAtom) < 0 {
+		if validAtom(value) {
 			return fragment{text: value, compound: strings.ContainsAny(value, "+-−*=<>±×÷, ")}
 		}
 	}
@@ -227,8 +243,40 @@ var (
 	super   = alphabet("0123456789+-−=()abcdefghijklmnoprstuvwxyz", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ")
 	sub     = alphabet("0123456789+-−=()aehijklmnoprstuvxβγρφχ", "₀₁₂₃₄₅₆₇₈₉₊₋₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓᵦᵧᵨᵩᵪ")
 	symbols = map[string]string{
-		"alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ϵ", "varepsilon": "ε", "zeta": "ζ", "eta": "η", "theta": "θ", "vartheta": "ϑ", "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ", "omicron": "ο", "pi": "π", "varpi": "ϖ", "rho": "ρ", "varrho": "ϱ", "sigma": "σ", "varsigma": "ς", "tau": "τ", "upsilon": "υ", "phi": "ϕ", "varphi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω",
+		"alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ϵ", "varepsilon": "ε", "zeta": "ζ", "eta": "η", "theta": "θ", "vartheta": "ϑ", "iota": "ι", "kappa": "κ", "varkappa": "ϰ", "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ", "omicron": "ο", "pi": "π", "varpi": "ϖ", "rho": "ρ", "varrho": "ϱ", "sigma": "σ", "varsigma": "ς", "tau": "τ", "upsilon": "υ", "phi": "ϕ", "varphi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω",
 		"Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ", "Pi": "Π", "Sigma": "Σ", "Upsilon": "Υ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
-		"pm": "±", "mp": "∓", "times": "×", "div": "÷", "cdot": "⋅", "sum": "∑", "prod": "∏", "int": "∫", "oint": "∮", "partial": "∂", "nabla": "∇", "infty": "∞", "to": "→", "rightarrow": "→", "leftarrow": "←", "Rightarrow": "⇒", "leftrightarrow": "↔", "iff": "⇔", "Leftrightarrow": "⇔", "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "ne": "≠", "neq": "≠", "approx": "≈", "equiv": "≡", "in": "∈", "notin": "∉", "subset": "⊂", "subseteq": "⊆", "cup": "∪", "cap": "∩", "forall": "∀", "exists": "∃", "emptyset": "∅", "land": "∧", "lor": "∨", "neg": "¬", "lim": "lim", "sin": "sin", "cos": "cos", "tan": "tan", "log": "log", "ln": "ln",
+		"ne": "≠", "neq": "≠", "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "leqslant": "⩽", "geqslant": "⩾", "ll": "≪", "gg": "≫",
+		"approx": "≈", "sim": "∼", "simeq": "≃", "cong": "≅", "asymp": "≍", "doteq": "≐", "equiv": "≡", "propto": "∝",
+		"prec": "≺", "succ": "≻", "preceq": "⪯", "succeq": "⪰",
+		"in": "∈", "notin": "∉", "ni": "∋", "subset": "⊂", "subseteq": "⊆", "subsetneq": "⊊", "supset": "⊃", "supseteq": "⊇", "supsetneq": "⊋",
+		"mid": "∣", "parallel": "∥", "perp": "⟂", "models": "⊨",
+		"leftarrow": "←", "gets": "←", "rightarrow": "→", "to": "→", "leftrightarrow": "↔",
+		"Leftarrow": "⇐", "Rightarrow": "⇒", "Leftrightarrow": "⇔", "iff": "⇔",
+		"mapsto": "↦", "longleftarrow": "⟵", "longrightarrow": "⟶", "longleftrightarrow": "⟷",
+		"Longleftarrow": "⟸", "Longrightarrow": "⟹", "Longleftrightarrow": "⟺", "longmapsto": "⟼",
+		"implies": "⟹", "impliedby": "⟸",
+		"uparrow": "↑", "downarrow": "↓", "updownarrow": "↕", "Uparrow": "⇑", "Downarrow": "⇓", "Updownarrow": "⇕",
+		"hookleftarrow": "↩", "hookrightarrow": "↪",
+		"cup": "∪", "cap": "∩", "setminus": "∖", "emptyset": "∅",
+		"land": "∧", "wedge": "∧", "lor": "∨", "vee": "∨", "lnot": "¬", "neg": "¬",
+		"forall": "∀", "exists": "∃", "nexists": "∄", "complement": "∁",
+		"pm": "±", "mp": "∓", "times": "×", "div": "÷", "cdot": "⋅", "ast": "∗", "star": "⋆", "circ": "∘", "bullet": "∙",
+		"oplus": "⊕", "ominus": "⊖", "otimes": "⊗", "odot": "⊙",
+		"infty": "∞", "partial": "∂", "nabla": "∇", "ell": "ℓ", "hbar": "ℏ", "Re": "ℜ", "Im": "ℑ",
+		"aleph": "ℵ", "angle": "∠", "triangle": "△", "prime": "′", "top": "⊤", "bot": "⊥",
+		"dots": "…", "ldots": "…", "cdots": "⋯", "vdots": "⋮", "ddots": "⋱", "colon": ":",
+		"{": "{", "}": "}", "lbrace": "{", "rbrace": "}", "#": "#", "$": "$", "%": "%", "&": "&", "_": "_", "|": "‖",
+		"langle": "⟨", "rangle": "⟩", "lfloor": "⌊", "rfloor": "⌋", "lceil": "⌈", "rceil": "⌉",
+		"vert": "|", "Vert": "‖", "lvert": "|", "rvert": "|", "lVert": "‖", "rVert": "‖", "backslash": `\`,
+		"sum": "∑", "prod": "∏", "coprod": "∐", "bigcup": "⋃", "bigcap": "⋂", "bigvee": "⋁", "bigwedge": "⋀",
+		"bigoplus": "⨁", "bigotimes": "⨂", "bigodot": "⨀",
+		"int": "∫", "iint": "∬", "iiint": "∭", "oint": "∮",
+		"sin": "sin", "cos": "cos", "tan": "tan", "cot": "cot", "sec": "sec", "csc": "csc",
+		"sinh": "sinh", "cosh": "cosh", "tanh": "tanh", "coth": "coth", "sech": "sech", "csch": "csch",
+		"arcsin": "arcsin", "arccos": "arccos", "arctan": "arctan",
+		"log": "log", "ln": "ln", "lg": "lg", "exp": "exp",
+		"arg": "arg", "deg": "deg", "dim": "dim", "ker": "ker", "hom": "hom",
+		"det": "det", "gcd": "gcd", "Pr": "Pr",
+		"lim": "lim", "limsup": "lim sup", "liminf": "lim inf", "sup": "sup", "inf": "inf", "max": "max", "min": "min",
 	}
 )

@@ -19,6 +19,22 @@ func NewParser() parser.Extension {
 	return delimiters{}
 }
 
+func Preceding(prefix []byte, r rune) rune {
+	return preceding(prefix, r)
+}
+
+func Flanks(outside, inside rune) bool {
+	return flanks(outside, inside)
+}
+
+func IsCJK(r rune) bool {
+	return cjk(r)
+}
+
+func NewDelimiter(open, closeRun bool, n int, mark byte) *parser.Delimiter {
+	return parser.NewDelimiter(open, closeRun, n, mark, processor(mark))
+}
+
 func (d delimiters) ParserOptions(*parser.Config) []parser.Option {
 	return []parser.Option{parser.WithInlineParsers(util.Prioritized[parser.InlineParser](d, 499))}
 }

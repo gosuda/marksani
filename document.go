@@ -15,6 +15,7 @@ const (
 	OrderedList   BlockKind = "ordered_list"
 	ListItem      BlockKind = "list_item"
 	CodeBlock     BlockKind = "code_block"
+	DisplayMath   BlockKind = "display_math"
 	Table         BlockKind = "table"
 	TableHeader   BlockKind = "table_header"
 	TableRow      BlockKind = "table_row"
@@ -61,11 +62,13 @@ type Block struct {
 type RunKind string
 
 const (
-	Text       RunKind = "text"
-	InlineCode RunKind = "code"
-	SoftBreak  RunKind = "soft_break"
-	HardBreak  RunKind = "hard_break"
-	Image      RunKind = "image"
+	Text         RunKind = "text"
+	InlineCode   RunKind = "code"
+	InlineMath   RunKind = "math"
+	SoftBreak    RunKind = "soft_break"
+	HardBreak    RunKind = "hard_break"
+	Image        RunKind = "image"
+	PendingImage RunKind = "pending_image"
 )
 
 type Style uint8
@@ -84,8 +87,9 @@ type Run struct {
 	Link     string
 	Title    string
 	ImageURL string
-	// LinkStart is the original byte offset of the opening [ or < when Link is nonempty.
-	LinkStart int
+	// LinkStart is the original byte offset of the opening [ or < when Link is nonempty or PendingLink is true.
+	LinkStart   int
+	PendingLink bool
 }
 
 type Patch struct {

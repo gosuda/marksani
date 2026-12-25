@@ -21,10 +21,20 @@ type tableCodeParser struct {
 }
 
 func (p tableCodeParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
+	savedLine, savedSeg := block.Position()
 	node := p.InlineParser.Parse(parent, block, pc)
-	if code, ok := node.(*ast.CodeSpan); ok && parent.Kind() == extast.KindTableCell {
-		code.SetAttribute(tableCodeSource, text.NewMultiLineValueFromIndex(code.Value.Index(), text.IdentityDecoder))
+	if code, ok := node.(*ast.CodeSpan); ok {
+		if parent.Kind() == extast.KindTableCell {
+			code.SetAttribute(tableCodeSource, text.NewMultiLineValueFromIndex(code.Value.Index(), text.IdentityDecoder))
+		}
+		return node
 	}
+	endLine, endSeg := block.Position()
+	block.SetPosition(savedLine, savedSeg)
+	if healed := healFrontierCodeSpan(parent, block, pc); healed != nil {
+		return healed
+	}
+	block.SetPosition(endLine, endSeg)
 	return node
 }
 
@@ -50,6 +60,10 @@ func (b *inlineBuilder) children(parent ast.Node, run Run) {
 	case *ast.Link:
 		run = b.link(run, n.Destination.Value(b.src), n.Pos())
 		run.Title = displayText(n.Title.Value(b.src))
+	case *pendingLinkNode:
+		run.PendingLink = true
+		run.Link = ""
+		run.LinkStart = b.span(n.startPos, n.startPos).Start
 	}
 	for child := parent.FirstChild(); child != nil; child = child.NextSibling() {
 		b.node(child, run)
@@ -63,22 +77,40 @@ func (b *inlineBuilder) node(node ast.Node, run Run) {
 	case *ast.CodeSpan:
 		value, source := b.inlineCode(n)
 		b.add(run, InlineCode, value, source)
+	case *inlineMathNode:
+		value := util.BytesToReadOnlyString(b.src[n.bodyStart:n.bodyStop])
+		b.add(run, InlineMath, value, text.NewIndex(n.bodyStart, n.bodyStop))
 	case *ast.AutoLink:
 		run = b.link(run, n.Destination.Value(b.src), n.Pos())
 		b.add(run, Text, n.Label.Value(b.src), n.Label.Index())
 	case *ast.Image:
-		run.ImageURL = inlineTarget(n.Destination.Value(b.src))
-		if !n.Title.IsEmpty() {
-			run.Title = displayText(n.Title.Value(b.src))
-		}
-		var alt strings.Builder
-		start := n.Pos() + len("![")
-		end := b.writeAlt(&alt, n, start)
-		end += bytes.IndexByte(b.src[end:], ']')
-		b.add(run, Image, alt.String(), text.NewIndex(start, end))
+		b.imageRun(n, run)
+	case *pendingImageNode:
+		b.pendingImageRun(n, run)
+	case *hiddenInlineNode:
+		return
 	default:
 		b.children(node, run)
 	}
+}
+
+func (b *inlineBuilder) imageRun(n *ast.Image, run Run) {
+	run.ImageURL = inlineTarget(n.Destination.Value(b.src))
+	if !n.Title.IsEmpty() {
+		run.Title = displayText(n.Title.Value(b.src))
+	}
+	var alt strings.Builder
+	start := n.Pos() + len("![")
+	end := b.writeAlt(&alt, n, start)
+	end += bytes.IndexByte(b.src[end:], ']')
+	b.add(run, Image, alt.String(), text.NewIndex(start, end))
+}
+
+func (b *inlineBuilder) pendingImageRun(n *pendingImageNode, run Run) {
+	var alt strings.Builder
+	start := n.startPos + len("![")
+	b.writeAlt(&alt, n, start)
+	b.add(run, PendingImage, alt.String(), text.NewIndex(start, n.closePos))
 }
 
 func (b *inlineBuilder) add(run Run, kind RunKind, value string, source text.Index) {

@@ -1,0 +1,143 @@
+package marksani_test
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/gosuda/marksani"
+	"github.com/gosuda/marksani/math"
+	"github.com/gosuda/marksani/termmath"
+)
+
+func TestPreviewHealingRevertsOnFinish(t *testing.T) {
+	for _, tc := range []struct {
+		src         string
+		previewHTML string
+		finalHTML   string
+	}{
+		{"**orbit _fast", "<p><strong>orbit <em>fast</em></strong></p>\n", "<p>**orbit _fast</p>\n"},
+		{"[port](/pa", "<p><a>port</a></p>\n", "<p>[port](/pa</p>\n"},
+		{"![moon](https://im", `<p><span class="pending-image">moon</span></p>` + "\n", "<p>![moon](https://im</p>\n"},
+		{"sum $a+b", `<p>sum <span class="math-inline">a+b</span></p>` + "\n", "<p>sum $a+b</p>\n"},
+		{"$$\nu+v$", `<div class="math-display">u+v</div>` + "\n", "<p>$$\nu+v$</p>\n"},
+		{"item <span cla", "<p>item </p>\n", "<p>item &lt;span cla</p>\n"},
+		{"Notes\n-", "<p>Notes</p>\n", "<h2>Notes</h2>\n"},
+		{"- > 42", "<ul>\n<li>&gt; 42</li>\n</ul>\n", "<ul>\n<li>\n<blockquote>\n<p>42</p>\n</blockquote>\n</li>\n</ul>\n"},
+	} {
+		var s marksani.Stream
+		write(t, &s, []byte(tc.src))
+		snap := s.Snapshot()
+		if snap.Committed+snap.Tail != tc.previewHTML || marksani.Preview([]byte(tc.src)) != tc.previewHTML {
+			t.Errorf("%q preview = %q, want %q", tc.src, snap.Committed+snap.Tail, tc.previewHTML)
+		}
+		done := s.Finish()
+		if done.Committed != tc.finalHTML || marksani.Render([]byte(tc.src)) != tc.finalHTML {
+			t.Errorf("%q final = %q, want %q", tc.src, done.Committed, tc.finalHTML)
+		}
+	}
+}
+
+func TestStreamingMathAndTablesConvergeAtEveryCut(t *testing.T) {
+	for _, src := range []string{
+		"# Formulas\n\nInline $x^2 + 1$ and \\(u - v\\).\n\n$$\n\\frac{a+b}{2}\n$$\n\n```math\ny = z\n```\n",
+		"\\begin{equation}\nE = mc^2\n\\end{equation}\n\n| Expr | Code |\n| --- | --- |\n| $2+7$ | `a|b` |\n",
+		"Cost $5.50 today and $PATH stays prose, while **[guide](https://example.org/a(b))** resolves.\n",
+	} {
+		for cut := 0; cut <= len(src); cut++ {
+			checkStream(t, src, cut)
+			checkBlockSplit(t, []byte(src), cut)
+		}
+	}
+}
+
+func TestRootMathScannerParity(t *testing.T) {
+	for _, tc := range []struct {
+		src      string
+		wantMath []string
+	}{
+		{"$a `b$` and $c$", []string{"c"}},
+		{"$a `code` b$ and $c$", []string{"c"}},
+		{`\(a ` + "`" + `b\)` + "`" + ` and $c$`, []string{"c"}},
+		{"$2+3 `b$` and $c$", []string{"c"}},
+		{"$a `b$ and plain text", []string{"a `b"}},
+		{"$a \\`b$` and plain text", []string{"a \\`b"}},
+		{`\(a ` + "`" + `b\) and plain text`, []string{"a `b"}},
+		{"$x$3 and $z$", []string{"z"}},
+		{"$x+$5+2$ and $z$", []string{"z"}},
+		{"$x+$5+$2+1$", []string{"2+1"}},
+		{"$x+$y+$z$", []string{"z"}},
+		{"Set $HOME to $5 and $x$", []string{"x"}},
+	} {
+		checkRootMathFormulas(t, tc.src, tc.wantMath)
+	}
+}
+
+func checkRootMathFormulas(t *testing.T, src string, want []string) {
+	t.Helper()
+	var got []string
+	for _, b := range marksani.Blocks([]byte(src)) {
+		visitRuns(b, func(r marksani.Run) {
+			if r.Kind == marksani.InlineMath {
+				got = append(got, r.Text)
+			}
+		})
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Blocks(%q) math = %#v, want %#v", src, got, want)
+	}
+	for cut := 0; cut <= len(src); cut++ {
+		checkStream(t, src, cut)
+		checkBlockSplit(t, []byte(src), cut)
+	}
+}
+
+func TestDisplayMathBacktickGuards(t *testing.T) {
+	if blocks := marksani.Blocks([]byte("$$a `$$` b$$")); len(blocks) != 1 || blocks[0].Kind != marksani.Paragraph {
+		t.Fatalf("matched code span inside single-line display math should stay paragraph: %+v", blocks)
+	}
+	blocks := marksani.Blocks([]byte("$$a `b$$"))
+	if len(blocks) != 1 || blocks[0].Kind != marksani.DisplayMath || projectedText(blocks[0]) != "a `b" {
+		t.Fatalf("unmatched backtick inside single-line display math should parse: %+v", blocks)
+	}
+}
+
+func TestMathBlockLinearizesThroughTermAdapter(t *testing.T) {
+	const src = "Result: $\\frac{x+1}{2}$ and\n\n$$\n\\sqrt{a^2 + b^2}\n$$\n"
+	blocks := marksani.Blocks([]byte(src))
+	requireBlockKinds(t, blocks, marksani.Paragraph, marksani.DisplayMath)
+	inlineBody := src[blocks[0].Runs[1].Span.Start:blocks[0].Runs[1].Span.End]
+	displayBody := src[blocks[1].Runs[0].Span.Start:blocks[1].Runs[0].Span.End]
+	checkFormulaReading(t, inlineBody, "(x+1)/2", termmath.Approximate)
+	checkFormulaReading(t, displayBody, "√(a²+b²)", termmath.Exact)
+}
+
+func checkFormulaReading(t *testing.T, tex, want string, verdict termmath.Verdict) {
+	t.Helper()
+	f, err := math.Parse(tex)
+	if err != nil {
+		t.Fatalf("Parse(%q): %v", tex, err)
+	}
+	got := termmath.Linearize(f.Source, f.Term())
+	if got.Text != want || got.Verdict != verdict {
+		t.Fatalf("Linearize(%q) = %+v, want %q (%v)", tex, got, want, verdict)
+	}
+}
+
+func TestTableCodeSpanPipesPreserveOriginalSpans(t *testing.T) {
+	const src = "| Op | Meaning |\n| :--- | ---: |\n| `a|b` | bitwise **or** |\n"
+	blocks := projectedBlocks(t, src, marksani.Table)
+	row := blocks[0].Children[1]
+	cell := row.Children[0]
+	if cell.Align != marksani.AlignLeft || len(cell.Runs) != 1 {
+		t.Fatalf("unexpected first cell: %+v", cell)
+	}
+	code := cell.Runs[0]
+	if code.Kind != marksani.InlineCode || code.Text != "a|b" || src[code.Span.Start:code.Span.End] != "a|b" {
+		t.Fatalf("code span lost unescaped pipe or byte range: %+v", code)
+	}
+	html := marksani.Render([]byte(src))
+	if !strings.Contains(html, `<td style="text-align:left"><code>a|b</code></td>`) {
+		t.Fatalf("unexpected table HTML: %s", html)
+	}
+}

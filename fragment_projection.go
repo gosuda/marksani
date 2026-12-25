@@ -79,18 +79,5 @@ func prepareImageLabels(src []byte, doc ast.Node) error {
 // delimiter width. An overlong header rejects the whole table before any
 // body cells are allocated.
 func headerTooWide(line []byte, columns int) bool {
-	line = bytes.Trim(line, " \t\r\n")
-	line = bytes.TrimSuffix(bytes.TrimPrefix(line, []byte("|")), []byte("|"))
-	cells := 0
-	start := 0
-	for i, b := range line {
-		if b == '|' && (i == 0 || line[i-1] != '\\') {
-			cells++
-			start = i + 1
-		}
-	}
-	if start < len(line) {
-		cells++
-	}
-	return cells > columns
+	return countTableRowCells(line) > columns
 }

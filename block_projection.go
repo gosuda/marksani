@@ -12,7 +12,7 @@ import (
 )
 
 func sourceGroupEnd(node ast.Node) ast.Node {
-	for next := node.NextSibling(); next != nil && next.Pos() < node.Pos(); next = node.NextSibling() {
+	for next := node.NextSibling(); next != nil && next.Pos() < node.Pos(); next = next.NextSibling() {
 		node = next
 	}
 	return node
@@ -94,26 +94,39 @@ func (p projection) block(node ast.Node, limit int) Block {
 	start := node.Pos()
 	switch n := node.(type) {
 	case *ast.Paragraph:
-		lines := n.Source()
-		end := p.lineEnd(lines[len(lines)-1].Start)
-		return Block{Kind: Paragraph, Span: p.span(start, end), Runs: p.inlines(n)}
+		return p.paragraphBlock(n, start)
 	case *ast.Heading:
-		lastLine := start
-		if n.HeadingKind == ast.HeadingKindSetext {
-			lines := n.Source()
-			lastLine = p.lineEnd(lines[len(lines)-1].Start)
-		}
-		return Block{Kind: Heading, Level: n.Level, Span: p.span(start, p.lineEnd(lastLine)), Runs: p.inlines(n)}
+		return p.headingBlock(n, start)
 	case *ast.ThematicBreak:
 		return Block{Kind: Rule, Span: p.span(start, p.lineEnd(start))}
 	case *ast.CodeBlock:
 		return p.codeBlock(n, limit)
+	case *displayMathNode:
+		return Block{Kind: DisplayMath, Span: p.span(n.spanStart, n.spanEnd), Runs: p.codeRuns(n.segments)}
 	case *extast.Table:
 		return p.table(n)
 	case *ast.Blockquote, *ast.List, *ast.ListItem:
 		return p.containerBlock(n, limit)
 	}
 	return Block{}
+}
+
+func (p projection) headingBlock(n *ast.Heading, start int) Block {
+	lastLine := start
+	if n.HeadingKind == ast.HeadingKindSetext {
+		lines := n.Source()
+		lastLine = p.lineEnd(lines[len(lines)-1].Start)
+	}
+	return Block{Kind: Heading, Level: n.Level, Span: p.span(start, p.lineEnd(lastLine)), Runs: p.inlines(n)}
+}
+
+func (p projection) paragraphBlock(n *ast.Paragraph, start int) Block {
+	lines := n.Source()
+	end := p.lineEnd(lines[len(lines)-1].Start)
+	if extra, ok := n.Attribute(tentativeSetextEnd); ok {
+		end = extra.Index().Stop
+	}
+	return Block{Kind: Paragraph, Span: p.span(start, end), Runs: p.inlines(n)}
 }
 
 func (p projection) containerEnd(node ast.Node, limit int) int {
@@ -159,6 +172,7 @@ func (p projection) containerBlock(node ast.Node, limit int) Block {
 			block.Task = TaskOpen
 		case extension.TaskStatusCompleted:
 			block.Task = TaskDone
+		default:
 		}
 	}
 	return block
