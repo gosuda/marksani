@@ -184,3 +184,28 @@ func TestTableCodeSpanBackslashBeforePipe(t *testing.T) {
 	}
 	checkFragmentDelivery(t, src)
 }
+
+func TestNestedMathFenceBoundariesAndEmptySegments(t *testing.T) {
+	for _, src := range []string{
+		"10. ~~~tex\n~~~tex\nHOME***",
+		"> ~~~tex\n\n~~~tex\nx",
+		"- $$\n  a + b\nOuter",
+	} {
+		checkDocumentRanges(t, src, marksani.Blocks([]byte(src)))
+		checkDocumentRanges(t, src, marksani.PreviewBlocks([]byte(src)))
+		checkFragmentDelivery(t, src)
+	}
+	preview := marksani.PreviewBlocks([]byte("10. ~~~tex\n~~~tex\nHOME***"))
+	requireBlockKinds(t, preview, marksani.OrderedList, marksani.DisplayMath)
+	if preview[0].Children[0].Children[0].Kind != marksani.CodeBlock {
+		t.Fatalf("exited container math fence should not heal past frontier: %+v", preview[0])
+	}
+	blankFence := marksani.Blocks([]byte("```math\n\n```"))
+	if len(blankFence) != 1 || blankFence[0].Kind != marksani.DisplayMath || len(blankFence[0].Runs) != 0 {
+		t.Fatalf("blank math fence emitted empty run: %+v", blankFence)
+	}
+	partialLine := marksani.PreviewBlocks([]byte("$$\nu+v\n$"))
+	if len(partialLine) != 1 || projectedText(partialLine[0]) != "u+v" {
+		t.Fatalf("partial closing dollar line kept trailing newline: %+v", partialLine)
+	}
+}

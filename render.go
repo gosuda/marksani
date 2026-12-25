@@ -130,8 +130,8 @@ func parseFragment(src []byte, heal bool) ast.Node {
 
 func postProcessFragment(src []byte, doc ast.Node, pc *fragmentContext) {
 	revertMathInLinks(doc)
-	finalizeDisplayMath(src, doc, pc.heal)
-	promoteMathFences(src, doc, pc.heal)
+	finalizeDisplayMath(src, doc, pc)
+	promoteMathFences(src, doc, pc)
 	if pc.heal {
 		applyFrontierRepairs(src, doc, pc)
 	}
