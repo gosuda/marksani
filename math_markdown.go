@@ -450,6 +450,7 @@ func lineEndAt(src []byte, start int) int {
 type inlineMathParser struct{}
 
 type inlineMathScan struct {
+	parent     ast.Node
 	content    []byte
 	scanLen    int
 	beforeCode bool
@@ -469,6 +470,7 @@ func (inlineMathParser) Parse(parent ast.Node, block text.Reader, pc parser.Cont
 		return parseParenInlineMath(content[:scanLen], seg.Start, block)
 	}
 	scan := inlineMathScan{
+		parent:     parent,
 		content:    content,
 		scanLen:    scanLen,
 		beforeCode: beforeCode,
@@ -575,7 +577,7 @@ func (s inlineMathScan) parseAlpha(window []byte) ast.Node {
 			return s.finishClosedAlpha(i)
 		}
 	}
-	if s.beforeCode {
+	if s.beforeCode || s.fc.inActivePendingLabel(s.parent, s.seg.Start) {
 		return nil
 	}
 	return healOpenAlphaMath(s.content, s.seg.Start, s.block, s.fc)

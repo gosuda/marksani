@@ -1,7 +1,10 @@
 package marksani_test
 
 import (
+	"encoding/xml"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strconv"
@@ -112,12 +115,18 @@ func checkMeaning(t *testing.T, row corpus.Case) {
 	if !slices.Equal(got, want) {
 		t.Errorf("blocks for %q\n got %#v\nwant %#v", row.Markdown, got, want)
 	}
-	if row.HTML != nil && !containsRaw(row.Expected) {
-		wantHTML := htmlSpelling.Replace(*row.HTML)
-		if h := marksani.Render(src); h != wantHTML {
-			t.Errorf("HTML for %q\n got %q\nwant %q", row.Markdown, h, wantHTML)
-		}
+	if containsRaw(row.Expected) {
+		return
 	}
+	rendered := marksani.Render(src)
+	if row.HTML != nil {
+		wantHTML := htmlSpelling.Replace(*row.HTML)
+		if rendered != wantHTML {
+			t.Errorf("HTML for %q\n got %q\nwant %q", row.Markdown, rendered, wantHTML)
+		}
+		return
+	}
+	checkHTMLMeaning(t, row.Markdown, rendered, want)
 }
 
 func checkPreviewMeaning(t *testing.T, row corpus.Case) {
@@ -128,6 +137,9 @@ func checkPreviewMeaning(t *testing.T, row corpus.Case) {
 	want.nodes(row.Expected.Children, 0, false)
 	if !slices.Equal(got, want) {
 		t.Errorf("preview blocks for %q (%s)\n got %#v\nwant %#v", row.Markdown, row.Rule, got, want)
+	}
+	if !containsRaw(row.Expected) {
+		checkHTMLMeaning(t, row.Markdown, marksani.Preview(src), want)
 	}
 }
 
@@ -284,6 +296,254 @@ func (m *meaning) runs(runs []marksani.Run) {
 		}
 		m.emit(kind, r.Text, r.Style, r.PendingLink)
 	}
+}
+
+type htmlAttrs struct {
+	class, align, start, alt string
+	hasHref, checked, task   bool
+}
+
+type htmlFrame struct {
+	tag       string
+	leafKind  string
+	emitsEnd  bool
+	style     marksani.Style
+	pending   bool
+	codeFence bool
+}
+
+type htmlWalker struct {
+	stack []htmlFrame
+	out   meaning
+}
+
+func checkHTMLMeaning(t *testing.T, md, rawHTML string, want meaning) {
+	t.Helper()
+	dec := xml.NewDecoder(strings.NewReader("<root>" + rawHTML + "</root>"))
+	dec.Strict = false
+	dec.AutoClose = xml.HTMLAutoClose
+	dec.Entity = xml.HTMLEntity
+	var w htmlWalker
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("HTML XML parse error for %q (%q): %v", md, rawHTML, err)
+		}
+		w.token(t, tok, rawHTML)
+	}
+	if !slices.Equal(w.out, want) {
+		t.Errorf("HTML meaning for %q\nhtml %q\n got %#v\nwant %#v", md, rawHTML, w.out, want)
+	}
+}
+
+func (w *htmlWalker) token(t *testing.T, tok xml.Token, rawHTML string) {
+	t.Helper()
+	switch v := tok.(type) {
+	case xml.StartElement:
+		attrs := parseHTMLAttrs(t, v.Attr, rawHTML)
+		w.pushElement(v.Name.Local, attrs)
+	case xml.EndElement:
+		w.popElement()
+	case xml.CharData:
+		w.charData(string(v))
+	}
+}
+
+func parseHTMLAttrs(t *testing.T, list []xml.Attr, rawHTML string) htmlAttrs {
+	t.Helper()
+	var a htmlAttrs
+	for _, attr := range list {
+		applyHTMLAttr(t, &a, attr, rawHTML)
+	}
+	return a
+}
+
+func applyHTMLAttr(t *testing.T, dst *htmlAttrs, attr xml.Attr, rawHTML string) {
+	t.Helper()
+	switch attr.Name.Local {
+	case "class":
+		dst.class = attr.Value
+	case "style":
+		dst.align = parseAlignStyle(t, attr.Value, rawHTML)
+	case "start":
+		dst.start = attr.Value
+	case "alt":
+		dst.alt = attr.Value
+	case "href":
+		dst.hasHref = true
+	case "checked":
+		dst.checked = true
+	case "type":
+		dst.task = attr.Value == "checkbox"
+	}
+}
+
+func parseAlignStyle(t *testing.T, value, rawHTML string) string {
+	t.Helper()
+	align, ok := strings.CutPrefix(value, "text-align:")
+	align = strings.TrimSpace(align)
+	if !ok || align == "" {
+		t.Errorf("invalid style attribute %q in HTML %q", value, rawHTML)
+	}
+	return align
+}
+
+var htmlContainerKinds = map[string]string{
+	"p": "paragraph", "blockquote": "quote", "ul": "list", "li": "item",
+	"table": "table", "tr": "row", "h1": "heading1", "h2": "heading2",
+	"h3": "heading3", "h4": "heading4", "h5": "heading5", "h6": "heading6",
+}
+
+var htmlInlineStyles = map[string]marksani.Style{
+	"strong": marksani.Strong, "em": marksani.Emphasis, "del": marksani.Strike,
+}
+
+func (w *htmlWalker) activeStyle() (marksani.Style, bool) {
+	var st marksani.Style
+	pend := false
+	for _, f := range w.stack {
+		st |= f.style
+		pend = pend || f.pending
+	}
+	return st, pend
+}
+
+func (w *htmlWalker) pushElement(tag string, a htmlAttrs) {
+	if kind, ok := htmlContainerKinds[tag]; ok {
+		w.out.emit(kind, "", 0, false)
+		w.stack = append(w.stack, htmlFrame{tag: tag, emitsEnd: true})
+		return
+	}
+	if st, ok := htmlInlineStyles[tag]; ok {
+		w.stack = append(w.stack, htmlFrame{tag: tag, style: st})
+		return
+	}
+	w.pushSpecialElement(tag, a)
+}
+
+func (w *htmlWalker) pushSpecialElement(tag string, a htmlAttrs) {
+	switch tag {
+	case "ol":
+		start := a.start
+		if start == "" {
+			start = "1"
+		}
+		w.out.emit("ordered_list", start, 0, false)
+		w.stack = append(w.stack, htmlFrame{tag: tag, emitsEnd: true})
+	case "th", "td":
+		w.out.emit("cell", a.align, 0, false)
+		w.stack = append(w.stack, htmlFrame{tag: tag, emitsEnd: true})
+	case "code":
+		w.pushCodeElement(a.class)
+	case "div", "span":
+		w.pushClassElement(tag, a.class)
+	default:
+		w.pushVoidOrLinkElement(tag, a)
+	}
+}
+
+func (w *htmlWalker) pushCodeElement(class string) {
+	if n := len(w.stack); n > 0 && w.stack[n-1].tag == "pre" {
+		w.out.emit("code_block", strings.TrimPrefix(class, "language-"), 0, false)
+		w.stack = append(w.stack, htmlFrame{tag: "code", leafKind: "text", emitsEnd: true, codeFence: true})
+		return
+	}
+	w.stack = append(w.stack, htmlFrame{tag: "code", leafKind: "code"})
+}
+
+func (w *htmlWalker) pushClassElement(tag, class string) {
+	switch class {
+	case "math-display":
+		w.out.emit("display_math", "", 0, false)
+		w.stack = append(w.stack, htmlFrame{tag: tag, leafKind: "text", emitsEnd: true, codeFence: true})
+	case "math-inline":
+		w.stack = append(w.stack, htmlFrame{tag: tag, leafKind: "math"})
+	case "pending-image":
+		w.stack = append(w.stack, htmlFrame{tag: tag, leafKind: "pending_image"})
+	default:
+		w.stack = append(w.stack, htmlFrame{tag: tag})
+	}
+}
+
+func (w *htmlWalker) pushVoidOrLinkElement(tag string, a htmlAttrs) {
+	st, pend := w.activeStyle()
+	switch tag {
+	case "a":
+		w.stack = append(w.stack, htmlFrame{tag: tag, pending: !a.hasHref})
+		return
+	case "hr":
+		w.out.emit("rule", "", 0, false)
+		w.out.emit("end", "", 0, false)
+	case "br":
+		w.out.emit("break", "\n", st, pend)
+	case "img":
+		w.out.emit("image", a.alt, st, pend)
+	case "input":
+		if a.task {
+			w.out.emit("task", strconv.FormatBool(a.checked), 0, false)
+		}
+	}
+	w.stack = append(w.stack, htmlFrame{tag: tag})
+}
+
+func (w *htmlWalker) popElement() {
+	n := len(w.stack)
+	if n == 0 {
+		return
+	}
+	top := w.stack[n-1]
+	w.stack = w.stack[:n-1]
+	if top.emitsEnd {
+		w.out.emit("end", "", 0, false)
+	}
+}
+
+var whitespaceOnlyTags = map[string]bool{
+	"root": true, "ul": true, "ol": true, "blockquote": true,
+	"table": true, "thead": true, "tbody": true, "tr": true,
+}
+
+func (w *htmlWalker) charData(s string) {
+	if len(w.stack) == 0 || s == "" {
+		return
+	}
+	top := w.stack[len(w.stack)-1]
+	if whitespaceOnlyTags[top.tag] && strings.TrimSpace(s) == "" {
+		return
+	}
+	if top.tag == "li" {
+		s = cleanListItemText(s, w.out)
+		if s == "" {
+			return
+		}
+	}
+	w.emitCharData(top, s)
+}
+
+func cleanListItemText(s string, out meaning) string {
+	if len(out) > 0 && out[len(out)-1].kind == "task" {
+		s = strings.TrimPrefix(s, " ")
+	}
+	if strings.Trim(s, "\n") == "" {
+		return ""
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(s, "\n"), "\n")
+}
+
+func (w *htmlWalker) emitCharData(top htmlFrame, s string) {
+	if top.codeFence {
+		w.out.emit("text", s, 0, false)
+		return
+	}
+	st, pend := w.activeStyle()
+	kind := top.leafKind
+	if kind == "" {
+		kind = "text"
+	}
+	w.out.emit(kind, s, st, pend)
 }
 
 func TestMeaningRejectsWrongHeadingAndLabel(t *testing.T) {

@@ -16,7 +16,14 @@ func seeds(yield func(Case)) {
 		src := markdown(rng)
 		yield(Case{src, mask(rng, len(src), 4), mask(rng, len(src), 9)})
 	}
-	for _, s := range []string{"", "\x00\xff", "é\r\n***bold***\n```go\n雪\n```", "a\nb\nc"} {
+	for _, s := range []string{
+		"",
+		"\x00\xff",
+		"é\r\n***bold***\n```go\n雪\n```",
+		"a\nb\nc",
+		"$$\na+b\n$$\n\n| A | B |\n| `x|y` | $z+1",
+		"Notes\r\n-\r\n\r\n> [port](/pa\n> \"title",
+	} {
 		yield(Case{[]byte(s), []byte{1}, []byte{0, 1}})
 		for i := 1; i < len(s); i++ {
 			mask := make([]byte, len(s))
@@ -46,10 +53,12 @@ func markdown(rng *rand.ChaCha8) []byte {
 	run := strings.Repeat("*", 1+int(rng.Uint64()%32))
 	parts := []string{
 		fence + "go\r\n雪\n" + fence + "\n",
+		fence + "math\ny = x^2 + 1\n" + fence + "\n",
 		run + "漢字" + run + "\r",
-		"| a | b |\n| --- | --- |\r\n| 雪 | 本 |\n",
+		"| a | b |\n| --- | --- |\r\n| `p|q` | `c\\|d` |\n",
+		"$$\nu + v\n$$\n\nInline $x+7$ and \\(a-b\\).\n",
 		"[雪][id]\n\n[id]: /path\r\n",
-		"[link](a(b))\n",
+		"[link](a(b))\n\n- > 42 **km",
 	}
 	for i := range parts {
 		j := rng.Uint64() % uint64(len(parts))

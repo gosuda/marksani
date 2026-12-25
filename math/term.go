@@ -51,6 +51,14 @@ func termNodes(body []Node, alphabet string) termExpr {
 	return termExpr{kind: "row", children: children}
 }
 
+func nonEmptyRow(body []Node, alphabet string) (termExpr, bool) {
+	row := termNodes(body, alphabet)
+	if len(row.children) == 0 {
+		return termExpr{}, false
+	}
+	return row, true
+}
+
 func convertTermNode(n Node, alphabet string) (termExpr, bool) {
 	switch v := n.(type) {
 	case *Symbol:
@@ -58,7 +66,7 @@ func convertTermNode(n Node, alphabet string) (termExpr, bool) {
 	case *Number:
 		return termAtom(mapAlphabet(v.Digits, alphabet)), true
 	case *Group:
-		return termNodes(v.Body, alphabet), true
+		return nonEmptyRow(v.Body, alphabet)
 	case *Scripts:
 		return termScripts(v, alphabet), true
 	case *Fraction:
@@ -75,13 +83,13 @@ func convertCompoundTerm(n Node, alphabet string) (termExpr, bool) {
 	case *Operator:
 		return termOperator(v), true
 	case *Fence:
-		return termFence(v, alphabet), true
+		return termFence(v, alphabet)
 	case *SizedDelimiter:
 		return termDelimiter(v.Delimiter)
 	case *Accent:
 		return termAccent(v, alphabet), true
 	case *Alphabet:
-		return termNodes(v.Body, v.Command), true
+		return nonEmptyRow(v.Body, v.Command)
 	case *Text:
 		return termText(v)
 	default:
@@ -122,7 +130,9 @@ func mapAlphabet(s, alphabet string) string {
 
 func termSymbol(v *Symbol, alphabet string) termExpr {
 	if alphabet != "" && alphabet != "mathrm" {
-		return termAtom(string(styledRune(v.Value, alphabet)))
+		if styled := styledRune(v.Value, alphabet); styled != v.Value {
+			return termAtom(string(styled))
+		}
 	}
 	if v.Command != "" {
 		return termExpr{kind: "symbol", value: v.Command}
@@ -202,9 +212,11 @@ func attachPrimes(base termExpr, count int) termExpr {
 	return termExpr{kind: "row", children: []termmath.Expression{base, termAtom(marks)}}
 }
 
-func termFence(v *Fence, alphabet string) termExpr {
+func termFence(v *Fence, alphabet string) (termExpr, bool) {
 	if len(v.Segments) == 1 && v.Left.Value == '(' && v.Right.Value == ')' {
-		return termExpr{kind: "group", children: []termmath.Expression{termNodes(v.Segments[0], alphabet)}}
+		if inner, ok := nonEmptyRow(v.Segments[0], alphabet); ok {
+			return termExpr{kind: "group", children: []termmath.Expression{inner}}, true
+		}
 	}
 	var children []termmath.Expression
 	children = appendDelimiter(children, v.Left)
@@ -216,7 +228,10 @@ func termFence(v *Fence, alphabet string) termExpr {
 		children = append(children, row.children...)
 	}
 	children = appendDelimiter(children, v.Right)
-	return termExpr{kind: "row", children: children}
+	if len(children) == 0 {
+		return termExpr{}, false
+	}
+	return termExpr{kind: "row", children: children}, true
 }
 
 func appendDelimiter(dst []termmath.Expression, d Delimiter) []termmath.Expression {
@@ -254,7 +269,17 @@ func termAccent(v *Accent, alphabet string) termExpr {
 
 func singleRuneBase(n Node, alphabet string) (string, bool) {
 	expr, ok := convertTermNode(n, alphabet)
-	if !ok || len(expr.children) != 0 {
+	if !ok {
+		return "", false
+	}
+	for expr.kind == "row" && len(expr.children) == 1 {
+		inner, isTerm := expr.children[0].(termExpr)
+		if !isTerm {
+			return "", false
+		}
+		expr = inner
+	}
+	if len(expr.children) != 0 {
 		return "", false
 	}
 	text := resolveLeafText(expr)

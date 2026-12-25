@@ -2,6 +2,8 @@ package marksani
 
 import (
 	"bytes"
+	"slices"
+	"strings"
 
 	"github.com/yuin/goldmark/v2/ast"
 	extast "github.com/yuin/goldmark/v2/extension/ast"
@@ -185,6 +187,23 @@ func countTableRowCells(line []byte) int {
 	return len(splitTableRow(line, text.NewSegment(0, len(line))).cells)
 }
 
+func goldmarkRowCells(line []byte) int {
+	line = util.TrimRightSpace(util.TrimLeftSpace(line))
+	line = bytes.TrimSuffix(bytes.TrimPrefix(line, []byte("|")), []byte("|"))
+	cells := 0
+	for pos := 0; pos < len(line); cells++ {
+		pos = nextGoldmarkCellEnd(line, pos) + 1
+	}
+	return cells
+}
+
+func nextGoldmarkCellEnd(line []byte, pos int) int {
+	for pos < len(line) && (line[pos] != '|' || pos > 0 && line[pos-1] == '\\') {
+		pos++
+	}
+	return pos
+}
+
 func parseTableAlignments(line []byte) []extast.Alignment {
 	if delimiterColumns(line) == 0 {
 		return nil
@@ -219,7 +238,7 @@ type codePipeTableTransformer struct{}
 func (codePipeTableTransformer) Transform(p *ast.Paragraph, reader text.Reader, context parser.Context) {
 	src := reader.Source()
 	fc := context.(*fragmentContext)
-	if tryDelimiterCodePipeTable(p, src) {
+	if tryDelimiterCodePipeTable(p, src, fc) {
 		return
 	}
 	if fc.heal && fc.frontier > 0 {
@@ -227,7 +246,7 @@ func (codePipeTableTransformer) Transform(p *ast.Paragraph, reader text.Reader, 
 	}
 }
 
-func tryDelimiterCodePipeTable(p *ast.Paragraph, src []byte) bool {
+func tryDelimiterCodePipeTable(p *ast.Paragraph, src []byte, fc *fragmentContext) bool {
 	lines := p.Source()
 	if len(lines) < 2 {
 		return false
@@ -246,6 +265,7 @@ func tryDelimiterCodePipeTable(p *ast.Paragraph, src []byte) bool {
 			return true
 		}
 		table := buildTableAST(lines[i-1:], head.cells, rows, aligns)
+		fc.customTables = append(fc.customTables, table)
 		replaceParagraphTail(p, lines, i-1, table)
 		return true
 	}
@@ -279,8 +299,9 @@ func tryFrontierPartialTable(p *ast.Paragraph, src []byte, fc *fragmentContext) 
 		return
 	}
 	fc.addTableCells(columns * (len(lines) - startIdx))
-	aligns := make([]extast.Alignment, columns)
+	aligns := slices.Repeat([]extast.Alignment{extast.AlignNone}, columns)
 	table := buildTableAST(lines[startIdx:], head.cells, rows, aligns)
+	fc.customTables = append(fc.customTables, table)
 	replaceParagraphTail(p, lines, startIdx, table)
 }
 
@@ -358,4 +379,35 @@ func replaceParagraphTail(p *ast.Paragraph, lines []text.Segment, tableStart int
 		last.Stop--
 		trimmed[tableStart-1] = last
 	}
+}
+
+func unescapeCustomTableCode(src []byte, tables []*extast.Table) {
+	for _, table := range tables {
+		_ = ast.Walk(table, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+			cs, ok := node.(*ast.CodeSpan)
+			if entering && ok {
+				raw := cs.Value.Value(src)
+				if next := unescapeOddTablePipes(raw); next != raw {
+					cs.Value = text.NewMultiLineValueFromString(next, text.IdentityDecoder)
+				}
+			}
+			return ast.WalkContinue, nil
+		})
+	}
+}
+
+func unescapeOddTablePipes(s string) string {
+	if !strings.Contains(s, `\|`) {
+		return s
+	}
+	var out strings.Builder
+	out.Grow(len(s))
+	raw := []byte(s)
+	for i := range len(raw) {
+		if raw[i] == '\\' && i+1 < len(raw) && raw[i+1] == '|' && !isEscapedOutside(raw, 0, i) {
+			continue
+		}
+		out.WriteByte(raw[i])
+	}
+	return out.String()
 }

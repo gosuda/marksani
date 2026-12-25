@@ -255,3 +255,50 @@ func TestEntityEscapeAndComparisonPreviewParity(t *testing.T) {
 		checkFragmentDelivery(t, tc.src)
 	}
 }
+
+func TestPendingLinkEscapesContainersAndSwallowRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		src, wantPreview string
+	}{
+		{"[a](<\\\nb", "<p>[a](&lt;<br>\nb</p>\n"},
+		{"[a](https://x.org\\\nb", "<p>[a](https://x.org<br>\nb</p>\n"},
+		{"[a](https://x.org\\ bar", "<p>[a](https://x.org\\ bar</p>\n"},
+		{"[a](https://x.org\\\tbar", "<p>[a](https://x.org\\\tbar</p>\n"},
+		{"[a](https://x.org\\)more", "<p><a>a</a></p>\n"},
+		{"> [hello](https://example.org\n> \"title", "<blockquote>\n<p><a>hello</a></p>\n</blockquote>\n"},
+		{"[cost $x](https://example.org", "<p><a>cost $x</a></p>\n"},
+		{"![cost $x](https://example.org", "<p><span class=\"pending-image\">cost $x</span></p>\n"},
+		{`[a \(b](https://example.org/\)c`, "<p>[a <span class=\"math-inline\">b](https://example.org/</span>c</p>\n"},
+		{`[a <span title="](https://example.org">`, "<p>[a <!-- raw HTML omitted --></p>\n"},
+		{`![a <span title="](https://example.org">`, "<p>![a <!-- raw HTML omitted --></p>\n"},
+		{`[a <span title="](https://x.org"> [b](https://y.org`, "<p>[a <!-- raw HTML omitted --> <a>b</a></p>\n"},
+	} {
+		if got := marksani.Preview([]byte(tc.src)); got != tc.wantPreview {
+			t.Fatalf("Preview(%q) = %q, want %q", tc.src, got, tc.wantPreview)
+		}
+		checkDocumentRanges(t, tc.src, marksani.PreviewBlocks([]byte(tc.src)))
+		checkFragmentDelivery(t, tc.src)
+	}
+}
+
+func TestTablePreviewHTMLEscapedCodePipesAndBudgetGuard(t *testing.T) {
+	const partial = "| A | B |\n| `c\\|d` | y"
+	const wantPartial = "<table>\n<thead>\n<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><code>c|d</code></td>\n<td>y</td>\n</tr>\n</tbody>\n</table>\n"
+	if got := marksani.Preview([]byte(partial)); got != wantPartial {
+		t.Fatalf("Preview(%q) =\n%s\nwant:\n%s", partial, got, wantPartial)
+	}
+	const mixed = "| A | B |\n| --- | --- |\n| `a|b` | `c\\|d` |\n"
+	const wantMixed = "<table>\n<thead>\n<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><code>a|b</code></td>\n<td><code>c|d</code></td>\n</tr>\n</tbody>\n</table>\n"
+	if got := marksani.Render([]byte(mixed)); got != wantMixed {
+		t.Fatalf("Render(%q) =\n%s\nwant:\n%s", mixed, got, wantMixed)
+	}
+	checkFragmentDelivery(t, mixed)
+
+	oversized := "|a\\\\|b" + strings.Repeat("|a", 127) + "|\n" +
+		strings.Repeat("|-", 128) + "|\n" +
+		strings.Repeat("x\n", 130)
+	blocks := marksani.Blocks([]byte(oversized))
+	if len(blocks) != 1 || blocks[0].Kind != marksani.Literal {
+		t.Fatalf("even-backslash header bypassed maxTableCells: %+v", blocks)
+	}
+}

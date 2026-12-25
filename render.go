@@ -10,6 +10,7 @@ import (
 	"github.com/gosuda/marksani/internal/inline"
 	"github.com/yuin/goldmark/v2/ast"
 	"github.com/yuin/goldmark/v2/extension"
+	extast "github.com/yuin/goldmark/v2/extension/ast"
 	"github.com/yuin/goldmark/v2/parser"
 	gmhtml "github.com/yuin/goldmark/v2/renderer/html"
 	"github.com/yuin/goldmark/v2/text"
@@ -129,6 +130,7 @@ func parseFragment(src []byte, heal bool) ast.Node {
 }
 
 func postProcessFragment(src []byte, doc ast.Node, pc *fragmentContext) {
+	unescapeCustomTableCode(src, pc.customTables)
 	revertMathInLinks(doc)
 	finalizeDisplayMath(src, doc, pc)
 	promoteMathFences(src, doc, pc)
@@ -144,6 +146,8 @@ type fragmentContext struct {
 	heal           bool
 	frontier       int
 	activePending  *pendingOpen
+	pendingTails   map[ast.Node]pendingTail
+	customTables   []*extast.Table
 	delimRuns      map[ast.Node]int
 	pushedDelims   map[ast.Node][]delimRecord
 	missingCloser  map[string]bool
