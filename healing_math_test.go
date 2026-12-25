@@ -1,6 +1,7 @@
 package marksani_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -47,6 +48,57 @@ func TestStreamingMathAndTablesConvergeAtEveryCut(t *testing.T) {
 			checkStream(t, src, cut)
 			checkBlockSplit(t, []byte(src), cut)
 		}
+	}
+}
+
+func TestRootMathScannerParity(t *testing.T) {
+	for _, tc := range []struct {
+		src      string
+		wantMath []string
+	}{
+		{"$a `b$` and $c$", []string{"c"}},
+		{"$a `code` b$ and $c$", []string{"c"}},
+		{`\(a ` + "`" + `b\)` + "`" + ` and $c$`, []string{"c"}},
+		{"$2+3 `b$` and $c$", []string{"c"}},
+		{"$a `b$ and plain text", []string{"a `b"}},
+		{"$a \\`b$` and plain text", []string{"a \\`b"}},
+		{`\(a ` + "`" + `b\) and plain text`, []string{"a `b"}},
+		{"$x$3 and $z$", []string{"z"}},
+		{"$x+$5+2$ and $z$", []string{"z"}},
+		{"$x+$5+$2+1$", []string{"2+1"}},
+		{"$x+$y+$z$", []string{"z"}},
+		{"Set $HOME to $5 and $x$", []string{"x"}},
+	} {
+		checkRootMathFormulas(t, tc.src, tc.wantMath)
+	}
+}
+
+func checkRootMathFormulas(t *testing.T, src string, want []string) {
+	t.Helper()
+	var got []string
+	for _, b := range marksani.Blocks([]byte(src)) {
+		visitRuns(b, func(r marksani.Run) {
+			if r.Kind == marksani.InlineMath {
+				got = append(got, r.Text)
+			}
+		})
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Blocks(%q) math = %#v, want %#v", src, got, want)
+	}
+	for cut := 0; cut <= len(src); cut++ {
+		checkStream(t, src, cut)
+		checkBlockSplit(t, []byte(src), cut)
+	}
+}
+
+func TestDisplayMathBacktickGuards(t *testing.T) {
+	if blocks := marksani.Blocks([]byte("$$a `$$` b$$")); len(blocks) != 1 || blocks[0].Kind != marksani.Paragraph {
+		t.Fatalf("matched code span inside single-line display math should stay paragraph: %+v", blocks)
+	}
+	blocks := marksani.Blocks([]byte("$$a `b$$"))
+	if len(blocks) != 1 || blocks[0].Kind != marksani.DisplayMath || projectedText(blocks[0]) != "a `b" {
+		t.Fatalf("unmatched backtick inside single-line display math should parse: %+v", blocks)
 	}
 }
 

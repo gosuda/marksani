@@ -124,7 +124,7 @@ func trySingleLineDisplayMath(src []byte, seg text.Segment, pos int) *displayMat
 	}
 	bodyStart := start + openLen
 	bodyStop := start + len(trimmed) - len(closer)
-	if !validSingleLineMathBody(src[bodyStart:bodyStop], closer) {
+	if !validSingleLineMathBody(trimmed, src[bodyStart:bodyStop], closer) {
 		return nil
 	}
 	n := newDisplayMathNode(start, seg.Stop, closer)
@@ -133,7 +133,10 @@ func trySingleLineDisplayMath(src []byte, seg text.Segment, pos int) *displayMat
 	return n
 }
 
-func validSingleLineMathBody(body []byte, closer string) bool {
+func validSingleLineMathBody(trimmed, body []byte, closer string) bool {
+	if len(matchedBacktickRanges(trimmed, 0)) > 0 {
+		return false
+	}
 	if closer == "$$" && hasUnescapedDollar(body) {
 		return false
 	}
@@ -214,6 +217,44 @@ func (pc *fragmentContext) rememberMissingCloser(quotes int, closer string) {
 		pc.missingCloser = make(map[string]bool)
 	}
 	pc.missingCloser[closer] = true
+}
+
+func (pc *fragmentContext) blockCode(parent ast.Node, src []byte) [][2]int {
+	if ranges, ok := pc.codeRanges[parent]; ok {
+		return ranges
+	}
+	if pc.codeRanges == nil {
+		pc.codeRanges = make(map[ast.Node][][2]int)
+	}
+	var ranges [][2]int
+	if lines := nodeSource(parent); len(lines) > 0 {
+		first := lines[0].Start
+		last := lines[len(lines)-1].Stop
+		ranges = matchedBacktickRanges(src[first:last], first)
+	}
+	pc.codeRanges[parent] = ranges
+	return ranges
+}
+
+func (pc *fragmentContext) codeWindow(parent ast.Node, src []byte, base, lineLen int) (int, bool) {
+	stop := base + lineLen
+	for _, r := range pc.blockCode(parent, src) {
+		if r[1] > base {
+			return max(0, min(r[0], stop)-base), true
+		}
+	}
+	return lineLen, false
+}
+
+func (pc *fragmentContext) markInvalidDollar(pos int) {
+	if pc.invalidDollars == nil {
+		pc.invalidDollars = make(map[int]bool)
+	}
+	pc.invalidDollars[pos] = true
+}
+
+func (pc *fragmentContext) isInvalidDollar(pos int) bool {
+	return pc.invalidDollars[pos]
 }
 
 func matchesCloserLine(line []byte, quotes int, target []byte) bool {
@@ -366,26 +407,45 @@ func lineEndAt(src []byte, start int) int {
 
 type inlineMathParser struct{}
 
-func (inlineMathParser) Trigger() []byte { return []byte{'$', '\\'} }
-
-func (inlineMathParser) Parse(_ ast.Node, block text.Reader, pc parser.Context) ast.Node {
-	line, seg := block.PeekLine()
-	if line[0] == '\\' {
-		return parseParenInlineMath(line, seg.Start, block)
-	}
-	return parseDollarInlineMath(line, seg, block, pc)
+type inlineMathScan struct {
+	content    []byte
+	scanLen    int
+	beforeCode bool
+	seg        text.Segment
+	block      text.Reader
+	fc         *fragmentContext
 }
 
-func parseParenInlineMath(line []byte, base int, block text.Reader) ast.Node {
+func (inlineMathParser) Trigger() []byte { return []byte{'$', '\\'} }
+
+func (inlineMathParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
+	line, seg := block.PeekLine()
+	fc := pc.(*fragmentContext)
 	content := bytes.TrimRight(line, "\r\n")
-	if len(content) < 5 || content[1] != '(' {
+	scanLen, beforeCode := fc.codeWindow(parent, block.Source(), seg.Start, len(content))
+	if line[0] == '\\' {
+		return parseParenInlineMath(content[:scanLen], seg.Start, block)
+	}
+	scan := inlineMathScan{
+		content:    content,
+		scanLen:    scanLen,
+		beforeCode: beforeCode,
+		seg:        seg,
+		block:      block,
+		fc:         fc,
+	}
+	return scan.parseDollar(line)
+}
+
+func parseParenInlineMath(window []byte, base int, block text.Reader) ast.Node {
+	if len(window) < 5 || window[1] != '(' {
 		return nil
 	}
-	closeIdx := findParenMathClose(content)
+	closeIdx := findParenMathClose(window)
 	if closeIdx < 0 {
 		return nil
 	}
-	body := content[2:closeIdx]
+	body := window[2:closeIdx]
 	if len(bytes.TrimSpace(body)) == 0 || len(body) > maxInlineMathBytes {
 		return nil
 	}
@@ -393,13 +453,10 @@ func parseParenInlineMath(line []byte, base int, block text.Reader) ast.Node {
 	return newInlineMathNode(base, base+closeIdx+2, base+2, base+closeIdx)
 }
 
-func findParenMathClose(content []byte) int {
-	for i := 2; i < len(content); i++ {
-		switch content[i] {
-		case '`':
-			return -1
-		case '\\':
-			if i+1 < len(content) && content[i+1] == ')' {
+func findParenMathClose(window []byte) int {
+	for i := 2; i < len(window); i++ {
+		if window[i] == '\\' {
+			if i+1 < len(window) && window[i+1] == ')' {
 				return i
 			}
 			i++
@@ -408,19 +465,22 @@ func findParenMathClose(content []byte) int {
 	return -1
 }
 
-func parseDollarInlineMath(line []byte, seg text.Segment, block text.Reader, pc parser.Context) ast.Node {
-	if multi := consumeMultiDollar(line, seg, block); multi != nil {
+func (s inlineMathScan) parseDollar(line []byte) ast.Node {
+	if multi := consumeMultiDollar(line, s.seg, s.block); multi != nil {
 		return multi
 	}
-	content := bytes.TrimRight(line, "\r\n")
-	first, ok := eligibleDollarFirst(content, block.PrecedingCharacter())
+	if s.fc.isInvalidDollar(s.seg.Start) {
+		return nil
+	}
+	window := s.content[:s.scanLen]
+	first, ok := eligibleDollarFirst(window, s.block.PrecedingCharacter())
 	if !ok {
 		return nil
 	}
 	if unicode.IsDigit(first) {
-		return parseDigitInlineMath(content, seg.Start, block)
+		return s.parseDigit(window)
 	}
-	return parseAlphaInlineMath(content, seg.Start, block, pc)
+	return s.parseAlpha(window)
 }
 
 func consumeMultiDollar(line []byte, seg text.Segment, block text.Reader) ast.Node {
@@ -447,48 +507,54 @@ func eligibleDollarFirst(content []byte, before rune) (rune, bool) {
 	return first, true
 }
 
-func parseDigitInlineMath(content []byte, base int, block text.Reader) ast.Node {
-	closeIdx := nextUnescapedDollar(content, 1)
+func (s inlineMathScan) parseDigit(window []byte) ast.Node {
+	closeIdx := nextUnescapedDollar(window, 1)
 	if closeIdx < 0 {
 		return nil
 	}
-	body := content[1:closeIdx]
-	if !validClosedInlineBody(content, closeIdx, body) || numericProseBoundary(body) {
+	body := window[1:closeIdx]
+	if !validClosedInlineBody(s.content, closeIdx, body) || numericProseBoundary(body) {
 		return nil
 	}
 	if string(body) != "0" && !bytes.ContainsAny(body, `\^_=+-*/<>`) {
 		return nil
 	}
-	block.Advance(closeIdx + 1)
+	base := s.seg.Start
+	s.block.Advance(closeIdx + 1)
 	return newInlineMathNode(base, base+closeIdx+1, base+1, base+closeIdx)
 }
 
-func parseAlphaInlineMath(content []byte, base int, block text.Reader, pc parser.Context) ast.Node {
-	for i := 1; i < len(content); i++ {
-		switch content[i] {
-		case '`':
-			return nil
+func (s inlineMathScan) parseAlpha(window []byte) ast.Node {
+	for i := 1; i < len(window); i++ {
+		switch window[i] {
 		case '\\':
 			i++
 		case '$':
-			return finishClosedAlphaMath(content, i, base, block)
+			return s.finishClosedAlpha(i)
 		}
 	}
-	return healOpenAlphaMath(content, base, block, pc)
-}
-
-func finishClosedAlphaMath(content []byte, closeIdx, base int, block text.Reader) ast.Node {
-	body := content[1:closeIdx]
-	if !validClosedInlineBody(content, closeIdx, body) || isShellVariable(body) {
+	if s.beforeCode {
 		return nil
 	}
-	block.Advance(closeIdx + 1)
+	return healOpenAlphaMath(s.content, s.seg.Start, s.block, s.fc)
+}
+
+func (s inlineMathScan) finishClosedAlpha(closeIdx int) ast.Node {
+	body := s.content[1:closeIdx]
+	base := s.seg.Start
+	if !spaceBefore(s.content, closeIdx) && !currencySafeAfter(s.content, closeIdx) {
+		s.fc.markInvalidDollar(base + closeIdx)
+		return nil
+	}
+	if !validClosedInlineBody(s.content, closeIdx, body) || isShellVariable(body) {
+		return nil
+	}
+	s.block.Advance(closeIdx + 1)
 	return newInlineMathNode(base, base+closeIdx+1, base+1, base+closeIdx)
 }
 
-func healOpenAlphaMath(content []byte, base int, block text.Reader, pc parser.Context) ast.Node {
-	fc, ok := pc.(*fragmentContext)
-	if !ok || !fc.heal || fc.frontier <= 0 {
+func healOpenAlphaMath(content []byte, base int, block text.Reader, fc *fragmentContext) ast.Node {
+	if !fc.heal || fc.frontier <= 0 {
 		return nil
 	}
 	trimmed := bytes.TrimRight(content[1:], " \t")
@@ -510,11 +576,9 @@ func validClosedInlineBody(content []byte, closeIdx int, body []byte) bool {
 	return currencySafeAfter(content, closeIdx)
 }
 
-func nextUnescapedDollar(content []byte, from int) int {
-	for i := from; i < len(content); i++ {
-		switch content[i] {
-		case '`':
-			return -1
+func nextUnescapedDollar(window []byte, from int) int {
+	for i := from; i < len(window); i++ {
+		switch window[i] {
 		case '\\':
 			i++
 		case '$':

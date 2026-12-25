@@ -147,6 +147,8 @@ type fragmentContext struct {
 	delimRuns      map[ast.Node]int
 	pushedDelims   map[ast.Node][]delimRecord
 	missingCloser  map[string]bool
+	codeRanges     map[ast.Node][][2]int
+	invalidDollars map[int]bool
 }
 
 func newFragmentContext(src []byte, heal bool) *fragmentContext {
