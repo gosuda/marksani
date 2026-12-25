@@ -119,7 +119,7 @@ func isStructuralPipe(src []byte, minIdx, pos int, code [][2]int) bool {
 func hasPipeInsideCode(src []byte, code [][2]int) bool {
 	for _, r := range code {
 		for i := r[0]; i < r[1]; i++ {
-			if src[i] == '|' && (i == r[0] || src[i-1] != '\\') {
+			if src[i] == '|' && !isEscapedOutside(src, r[0], i) {
 				return true
 			}
 		}
