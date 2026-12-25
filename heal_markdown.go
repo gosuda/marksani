@@ -116,12 +116,19 @@ func endsWithBlankLine(src []byte) bool {
 	return len(bytes.Trim(src[prev+1:nl], " \t")) == 0
 }
 
+func nodeSource(node ast.Node) []text.Segment {
+	if b, ok := node.(interface{ Source() []text.Segment }); ok {
+		return b.Source()
+	}
+	return nil
+}
+
 func segmentReachesFrontier(src []byte, seg text.Segment, frontier int) bool {
 	return frontier > 0 && len(bytes.TrimRight(src[:seg.Stop], " \t\n")) == frontier
 }
 
 func blockReachesFrontier(parent ast.Node, src []byte, frontier int) bool {
-	lines := parent.Source()
+	lines := nodeSource(parent)
 	if len(lines) == 0 {
 		return false
 	}
@@ -160,7 +167,7 @@ func healFrontierCodeSpan(parent ast.Node, block text.Reader, pc parser.Context)
 }
 
 func collectFrontierCodeBody(parent ast.Node, src []byte, start, openLen int) (int, int, []byte) {
-	lines := parent.Source()
+	lines := nodeSource(parent)
 	var buf bytes.Buffer
 	stop := start
 	for _, seg := range lines {
@@ -524,7 +531,7 @@ func (s delimScan) emitDelimiter(parent ast.Node, fc *fragmentContext) ast.Node 
 
 func (s delimScan) resolveFlanking(parent ast.Node, fc *fragmentContext) (bool, bool) {
 	open, closeRun := s.flanking()
-	if open && !closeRun && fc.delimRuns[parent] <= maxHealedDelimiterRuns && s.punctuationCloser(fc) {
+	if open && !closeRun && fc.delimRuns[parent] <= maxHealedDelimiterRuns && s.punctuationCloser(parent, fc) {
 		return false, true
 	}
 	return open, closeRun
@@ -537,15 +544,29 @@ func (fc *fragmentContext) countDelimRun(parent ast.Node) {
 	fc.delimRuns[parent]++
 }
 
+func (fc *fragmentContext) openFloor() int {
+	if fc.activePending != nil {
+		return fc.activePending.startPos + 1
+	}
+	return 0
+}
+
+func activeOpenerRecord(rec delimRecord, parent ast.Node, mark byte, floor int) bool {
+	return rec.char == mark && rec.start >= floor && rec.delim.Parent() == parent && rec.delim.CanOpen && rec.delim.Length > 0
+}
+
 func (s delimScan) partialTrailingCloser(parent ast.Node, fc *fragmentContext) *parser.Delimiter {
 	if fc.delimRuns[parent] > maxHealedDelimiterRuns || !s.eligiblePartialCloser(fc.frontier) {
 		return nil
 	}
-	for d := fc.LastDelimiter(); d != nil; d = d.Previous() {
-		if d.Char != s.mark || !d.CanOpen {
+	floor := fc.openFloor()
+	records := fc.pushedDelims[parent]
+	for i := len(records) - 1; i >= 0; i-- {
+		rec := records[i]
+		if !activeOpenerRecord(rec, parent, s.mark, floor) {
 			continue
 		}
-		if d.OriginalLength != 2 || d.NextSibling() == nil {
+		if rec.delim.OriginalLength != 2 || rec.delim.NextSibling() == nil {
 			return nil
 		}
 		closer := inline.NewDelimiter(false, true, 2, s.mark)
@@ -578,20 +599,17 @@ func commonMarkFlanks(outside, inside rune) bool {
 	return !util.IsPunctRune(inside) || util.IsSpaceRune(outside) || util.IsPunctRune(outside)
 }
 
-func (s delimScan) punctuationCloser(fc *fragmentContext) bool {
+func (s delimScan) punctuationCloser(parent ast.Node, fc *fragmentContext) bool {
 	if s.n > 2 || !util.IsPunctRune(s.before) || bytes.IndexByte(s.src[s.start+s.n:fc.frontier], s.mark) >= 0 {
 		return false
 	}
-	for d := fc.LastDelimiter(); d != nil; d = d.Previous() {
-		if matchesOpenDelimiter(d, s.mark, s.n) {
+	floor := fc.openFloor()
+	for _, rec := range fc.pushedDelims[parent] {
+		if activeOpenerRecord(rec, parent, s.mark, floor) && rec.delim.Length == s.n && rec.delim.NextSibling() != nil {
 			return true
 		}
 	}
 	return false
-}
-
-func matchesOpenDelimiter(d *parser.Delimiter, mark byte, n int) bool {
-	return d.Char == mark && d.CanOpen && d.Length == n && d.NextSibling() != nil
 }
 
 func (s delimScan) recordOpener(parent ast.Node, fc *fragmentContext, d *parser.Delimiter) {
@@ -773,7 +791,7 @@ func maybeConvertTentativeSetext(src []byte, h *ast.Heading) {
 	para := ast.NewParagraph()
 	para.SetPos(h.Pos())
 	para.SetSource(slices.Clone(lines))
-	para.SetAttribute(tentativeSetextEnd, text.NewSingleLineValueFromIndex(text.NewIndex(h.Pos(), len(src)), text.IdentityDecoder))
+	para.SetAttribute(tentativeSetextEnd, text.NewMultiLineValueFromIndex(text.NewIndex(h.Pos(), len(src)), text.IdentityDecoder))
 	for c := h.FirstChild(); c != nil; {
 		next := c.NextSibling()
 		h.RemoveChild(c)
