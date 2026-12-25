@@ -26,12 +26,27 @@ var (
 	errFragmentLimit = errors.New("marksani: fragment expansion limit")
 	fragmentParser   = parser.New(
 		parser.WithExtensions(inline.NewParser(), extension.NewTableParser(), extension.NewTaskListItemParser()),
-		parser.WithInlineParsers(util.Prioritized[parser.InlineParser](tableCodeParser{parser.NewCodeSpanParser()}, 99)),
-		parser.WithParagraphTransformers(util.Prioritized[parser.ParagraphTransformer](tableGuard{}, 150)),
+		parser.WithBlockParsers(util.Prioritized[parser.BlockParser](displayMathBlockParser{}, 550)),
+		parser.WithInlineParsers(
+			util.Prioritized[parser.InlineParser](tableCodeParser{parser.NewCodeSpanParser()}, 99),
+			util.Prioritized[parser.InlineParser](pendingLinkParser{}, 199),
+			util.Prioritized[parser.InlineParser](incompleteHTMLParser{}, 301),
+			util.Prioritized[parser.InlineParser](inlineMathParser{}, 350),
+			util.Prioritized[parser.InlineParser](healDelimiterParser{}, 498),
+		),
+		parser.WithParagraphTransformers(
+			util.Prioritized[parser.ParagraphTransformer](tableGuard{}, 150),
+			util.Prioritized[parser.ParagraphTransformer](codePipeTableTransformer{}, 180),
+		),
 	)
-	fragmentRenderer = gmhtml.New(gmhtml.WithExtensions(
-		extension.NewTableHTMLRenderer(), extension.NewTaskListItemHTMLRenderer(), extension.NewStrikethroughHTMLRenderer(),
-	))
+	fragmentRenderer = gmhtml.New(
+		gmhtml.WithExtensions(
+			extension.NewTableHTMLRenderer(),
+			extension.NewTaskListItemHTMLRenderer(),
+			extension.NewStrikethroughHTMLRenderer(),
+		),
+		gmhtml.WithNodeRenderers(customNodeRenderers()),
+	)
 )
 
 func (r region) parse() ([]byte, ast.Node) {
@@ -49,7 +64,7 @@ func (r region) parse() ([]byte, ast.Node) {
 	if len(src) == 0 || r.literal || len(src) > window {
 		return src, nil
 	}
-	return src, parseFragment(src)
+	return src, parseFragment(src, r.heal)
 }
 
 func skipInvalid(src []byte) []byte {
@@ -83,7 +98,7 @@ func (r region) html() string {
 	return prefix + html.EscapeString(value) + "</pre>\n"
 }
 
-func parseFragment(src []byte) ast.Node {
+func parseFragment(src []byte, heal bool) ast.Node {
 	defer func() {
 		if cause := recover(); cause != nil {
 			if err, ok := cause.(error); !ok || !errors.Is(err, errFragmentLimit) {
@@ -91,8 +106,9 @@ func parseFragment(src []byte) ast.Node {
 			}
 		}
 	}()
-	pc := &fragmentContext{Context: parser.NewContext()}
+	pc := newFragmentContext(src, heal)
 	doc := fragmentParser.Parse(src, parser.WithContext(pc))
+	postProcessFragment(src, doc, pc)
 	depth := 0
 	err := ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if entering {
@@ -112,10 +128,33 @@ func parseFragment(src []byte) ast.Node {
 	return doc
 }
 
+func postProcessFragment(src []byte, doc ast.Node, pc *fragmentContext) {
+	revertMathInLinks(doc)
+	finalizeDisplayMath(src, doc, pc.heal)
+	promoteMathFences(src, doc, pc.heal)
+	if pc.heal {
+		applyFrontierRepairs(src, doc, pc)
+	}
+}
+
 type fragmentContext struct {
 	parser.Context
 	tableCells     int
 	referenceBytes int
+	heal           bool
+	frontier       int
+	activePending  *pendingOpen
+	delimRuns      map[ast.Node]int
+	pushedDelims   map[ast.Node][]delimRecord
+	missingCloser  map[string]bool
+}
+
+func newFragmentContext(src []byte, heal bool) *fragmentContext {
+	fc := &fragmentContext{Context: parser.NewContext(), heal: heal}
+	if heal && !endsWithBlankLine(src) {
+		fc.frontier = len(bytes.TrimRight(src, " \t\n"))
+	}
+	return fc
 }
 
 func (pc *fragmentContext) SetOpenedBlocks(blocks []parser.Block) {
@@ -170,6 +209,10 @@ func (tableGuard) Transform(p *ast.Paragraph, reader text.Reader, context parser
 		}
 	}
 	pc := context.(*fragmentContext)
+	pc.addTableCells(cells)
+}
+
+func (pc *fragmentContext) addTableCells(cells int) {
 	pc.tableCells += cells
 	if pc.tableCells > maxTableCells {
 		panic(errFragmentLimit)

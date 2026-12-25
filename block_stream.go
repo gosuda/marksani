@@ -13,6 +13,13 @@ func Blocks(src []byte) []Block {
 	return s.Finish().Sealed
 }
 
+func PreviewBlocks(src []byte) []Block {
+	s := BlockStream{source: bytes.Clone(src)}
+	s.scan(0, s.commit)
+	patch := s.Preview()
+	return append(patch.Sealed, patch.Tail...)
+}
+
 func (s *BlockStream) Write(p []byte) (int, error) {
 	return s.write(p, s.commit)
 }
@@ -23,7 +30,7 @@ func (s *BlockStream) commit(part region) {
 
 func (s *BlockStream) Preview() Patch {
 	end := len(s.source)
-	patch := Patch{Sealed: s.sealed, Tail: s.pending(end).appendBlocks(nil), Through: end, Final: s.final}
+	patch := Patch{Sealed: s.sealed, Tail: s.tail().appendBlocks(nil), Through: end, Final: s.final}
 	s.sealed = nil
 	return patch
 }

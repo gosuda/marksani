@@ -24,7 +24,7 @@ func lines(chunks [][]byte, emit func(Snapshot)) {
 	start := 0
 	block := func(end int, kind string) Block {
 		raw := string(source[start:end])
-		return Block{ID{1, start}, start, end, kind, string(bytes.ToValidUTF8(source[start:end], []byte(""))), raw}
+		return Block{ID{1, start}, start, end, kind, string(bytes.ToValidUTF8(source[start:end], []byte("\ufffd"))), raw}
 	}
 	commit := func(end int) {
 		s.Committed = append(s.Committed, block(end, "line"))
@@ -99,7 +99,7 @@ func incomplete(chunks [][]byte, emit func(Snapshot)) {
 	})
 }
 
-var lineValues = Values(func(raw, _ string) string { return strings.ToValidUTF8(raw, "") })
+var lineValues = Values(func(raw, _ string) string { return strings.ToValidUTF8(raw, "\ufffd") })
 
 var properties = map[string]Property{
 	"determinism":  Determinism,

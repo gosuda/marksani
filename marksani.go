@@ -28,12 +28,19 @@ func Render(src []byte) string {
 	return s.Finish().Committed
 }
 
+func Preview(src []byte) string {
+	s := Stream{source: src}
+	s.scan(0, s.commit)
+	view := s.Snapshot()
+	return view.Committed + view.Tail
+}
+
 func (s *Stream) Write(p []byte) (int, error) {
 	return s.write(p, s.commit)
 }
 
 func (s *Stream) Snapshot() Snapshot {
-	return Snapshot{Committed: s.committed.String(), Tail: s.pending(len(s.source)).html(), Final: s.final}
+	return Snapshot{Committed: s.committed.String(), Tail: s.tail().html(), Final: s.final}
 }
 
 func (s *Stream) Finish() Snapshot {
@@ -59,6 +66,7 @@ type region struct {
 	base             int
 	literal          bool
 	continuesInvalid bool
+	heal             bool
 }
 
 type seal func(region)
@@ -112,7 +120,7 @@ func (s *input) endLine(end int, emit seal) {
 }
 
 func mayContinue(line []byte) bool {
-	if bytes.IndexByte(line, '[') >= 0 || possibleTag(line) {
+	if bytes.IndexByte(line, '[') >= 0 || possibleTag(line) || possibleMathBlock(line) {
 		return true
 	}
 	switch line[0] {
@@ -124,6 +132,10 @@ func mayContinue(line []byte) bool {
 		return fenceStart(line)
 	}
 	return orderedItem(line)
+}
+
+func possibleMathBlock(line []byte) bool {
+	return bytes.Contains(line, []byte("$$")) || bytes.Contains(line, []byte(`\begin{`))
 }
 
 func possibleTag(line []byte) bool {
@@ -179,6 +191,12 @@ func (s *input) pending(end int) region {
 		r, size := utf8.DecodeLastRune(s.source[:s.start])
 		part.continuesInvalid = r == utf8.RuneError && size == 1
 	}
+	return part
+}
+
+func (s *input) tail() region {
+	part := s.pending(len(s.source))
+	part.heal = !s.final && !s.literal
 	return part
 }
 
