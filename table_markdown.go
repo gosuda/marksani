@@ -61,7 +61,7 @@ func matchedBacktickRanges(line []byte, offset int) [][2]int {
 		return nil
 	}
 	var matched [][2]int
-	var failed map[int]bool
+	failed := make(map[int]bool)
 	outsideStart := 0
 	for r := 0; r < len(runs); {
 		run := runs[r]
@@ -71,9 +71,6 @@ func matchedBacktickRanges(line []byte, offset int) [][2]int {
 		}
 		closeIdx := findClosingRun(runs, r+1, run.length)
 		if closeIdx < 0 {
-			if failed == nil {
-				failed = make(map[int]bool)
-			}
 			failed[run.length] = true
 			r++
 			continue
@@ -130,11 +127,15 @@ func hasPipeInsideCode(src []byte, code [][2]int) bool {
 	return false
 }
 
+func isRowSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
 func trimWhitespaceSpan(src []byte, start, stop int) (int, int) {
-	for start < stop && (src[start] == ' ' || src[start] == '\t' || src[start] == '\r' || src[start] == '\n') {
+	for start < stop && isRowSpace(src[start]) {
 		start++
 	}
-	for stop > start && (src[stop-1] == ' ' || src[stop-1] == '\t' || src[stop-1] == '\r' || src[stop-1] == '\n') {
+	for stop > start && isRowSpace(src[stop-1]) {
 		stop--
 	}
 	return start, stop
@@ -146,30 +147,38 @@ func splitTableRow(src []byte, seg text.Segment) tableRowSplit {
 		return tableRowSplit{}
 	}
 	code := matchedBacktickRanges(src[start:stop], start)
-	out := tableRowSplit{hasCodePipe: hasPipeInsideCode(src, code)}
 	leadPipe := isStructuralPipe(src, start, start, code)
 	trailPipe := stop-1 > start && isStructuralPipe(src, start, stop-1, code)
-	out.startsWithPipe = leadPipe
-	out.pipeFramedHead = leadPipe && trailPipe
+	out := tableRowSplit{
+		hasCodePipe:    hasPipeInsideCode(src, code),
+		startsWithPipe: leadPipe,
+		pipeFramedHead: leadPipe && trailPipe,
+	}
 	if leadPipe {
 		start++
 	}
 	if trailPipe {
 		stop--
 	}
+	out.cells = collectRowCells(src, start, stop, leadPipe || trailPipe, code)
+	return out
+}
+
+func collectRowCells(src []byte, start, stop int, framed bool, code [][2]int) []text.Segment {
+	var cells []text.Segment
 	cellStart := start
 	for pos := start; pos < stop; pos++ {
 		if isStructuralPipe(src, start, pos, code) {
 			cStart, cStop := trimWhitespaceSpan(src, cellStart, pos)
-			out.cells = append(out.cells, text.NewSegment(cStart, cStop))
+			cells = append(cells, text.NewSegment(cStart, cStop))
 			cellStart = pos + 1
 		}
 	}
-	if cellStart <= stop && (len(out.cells) > 0 || leadPipe || trailPipe || cellStart < stop) {
+	if cellStart <= stop && (len(cells) > 0 || framed || cellStart < stop) {
 		cStart, cStop := trimWhitespaceSpan(src, cellStart, stop)
-		out.cells = append(out.cells, text.NewSegment(cStart, cStop))
+		cells = append(cells, text.NewSegment(cStart, cStop))
 	}
-	return out
+	return cells
 }
 
 func countTableRowCells(line []byte) int {
@@ -303,7 +312,7 @@ func collectPartialBodyRows(src []byte, bodyLines []text.Segment, columns int) (
 	return rows, true
 }
 
-func buildTableAST(tableLines []text.Segment, headCells []text.Segment, bodyRows [][]text.Segment, aligns []extast.Alignment) *extast.Table {
+func buildTableAST(tableLines, headCells []text.Segment, bodyRows [][]text.Segment, aligns []extast.Alignment) *extast.Table {
 	table := extast.NewTable()
 	table.SetPos(tableLines[0].Start)
 	header := extast.NewTableHeader()

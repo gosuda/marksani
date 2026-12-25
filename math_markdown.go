@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"html"
 	"io"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -125,16 +126,20 @@ func trySingleLineDisplayMath(src []byte, seg text.Segment, pos int) *displayMat
 	}
 	bodyStart := start + openLen
 	bodyStop := start + len(trimmed) - len(closer)
-	if closer == "$$" && hasUnescapedDollar(src[bodyStart:bodyStop]) {
-		return nil
-	}
-	if len(bytes.TrimSpace(src[bodyStart:bodyStop])) == 0 {
+	if !validSingleLineMathBody(src[bodyStart:bodyStop], closer) {
 		return nil
 	}
 	n := newDisplayMathNode(start, seg.Stop, closer)
 	n.closed = true
 	n.segments = []text.Segment{text.NewSegment(bodyStart, bodyStop)}
 	return n
+}
+
+func validSingleLineMathBody(body []byte, closer string) bool {
+	if closer == "$$" && hasUnescapedDollar(body) {
+		return false
+	}
+	return len(bytes.TrimSpace(body)) > 0
 }
 
 func singleLineMathPair(trimmed []byte) (int, string) {
@@ -192,22 +197,24 @@ func (fc *fragmentContext) hasCloserLine(src []byte, from, quotes int, closer st
 	}
 	target := []byte(closer)
 	for pos := from; pos < len(src); {
-		end := len(src)
-		if nl := bytes.IndexByte(src[pos:], '\n'); nl >= 0 {
-			end = pos + nl + 1
-		}
+		end := lineEndAt(src, pos)
 		if matchesCloserLine(src[pos:end], quotes, target) {
 			return true
 		}
 		pos = end
 	}
-	if quotes == 0 {
-		if fc.missingCloser == nil {
-			fc.missingCloser = make(map[string]bool)
-		}
-		fc.missingCloser[closer] = true
-	}
+	fc.rememberMissingCloser(quotes, closer)
 	return false
+}
+
+func (fc *fragmentContext) rememberMissingCloser(quotes int, closer string) {
+	if quotes != 0 {
+		return
+	}
+	if fc.missingCloser == nil {
+		fc.missingCloser = make(map[string]bool)
+	}
+	fc.missingCloser[closer] = true
 }
 
 func matchesCloserLine(line []byte, quotes int, target []byte) bool {
@@ -374,52 +381,71 @@ func parseParenInlineMath(line []byte, base int, block text.Reader) ast.Node {
 	if len(content) < 5 || content[1] != '(' {
 		return nil
 	}
+	closeIdx := findParenMathClose(content)
+	if closeIdx < 0 {
+		return nil
+	}
+	body := content[2:closeIdx]
+	if len(bytes.TrimSpace(body)) == 0 || len(body) > maxInlineMathBytes {
+		return nil
+	}
+	block.Advance(closeIdx + 2)
+	return newInlineMathNode(base, base+closeIdx+2, base+2, base+closeIdx)
+}
+
+func findParenMathClose(content []byte) int {
 	for i := 2; i < len(content); i++ {
 		if content[i] == '`' {
-			return nil
+			return -1
 		}
 		if content[i] != '\\' {
 			continue
 		}
 		if i+1 < len(content) && content[i+1] == ')' {
-			body := content[2:i]
-			if len(bytes.TrimSpace(body)) == 0 || len(body) > maxInlineMathBytes {
-				return nil
-			}
-			block.Advance(i + 2)
-			return newInlineMathNode(base, base+i+2, base+2, base+i)
+			return i
 		}
 		i++
 	}
-	return nil
+	return -1
 }
 
 func parseDollarInlineMath(line []byte, seg text.Segment, block text.Reader, pc parser.Context) ast.Node {
-	n := 1
-	for n < len(line) && line[n] == '$' {
-		n++
-	}
-	if n >= 2 {
-		val := text.NewSingleLineValueFromSegment(seg.WithStop(seg.Start+n), block.Decoder())
-		block.Advance(n)
-		return ast.NewText(val)
-	}
-	before := block.PrecedingCharacter()
-	if unicode.IsLetter(before) || unicode.IsNumber(before) {
-		return nil
+	if multi := consumeMultiDollar(line, seg, block); multi != nil {
+		return multi
 	}
 	content := bytes.TrimRight(line, "\r\n")
-	if len(content) <= 1 {
-		return nil
-	}
-	first, _ := utf8.DecodeRune(content[1:])
-	if unicode.IsSpace(first) || first == '(' || first == '{' {
+	first, ok := eligibleDollarFirst(content, block.PrecedingCharacter())
+	if !ok {
 		return nil
 	}
 	if unicode.IsDigit(first) {
 		return parseDigitInlineMath(content, seg.Start, block)
 	}
 	return parseAlphaInlineMath(content, seg.Start, block, pc)
+}
+
+func consumeMultiDollar(line []byte, seg text.Segment, block text.Reader) ast.Node {
+	n := 1
+	for n < len(line) && line[n] == '$' {
+		n++
+	}
+	if n < 2 {
+		return nil
+	}
+	val := text.NewSingleLineValueFromSegment(seg.WithStop(seg.Start+n), block.Decoder())
+	block.Advance(n)
+	return ast.NewText(val)
+}
+
+func eligibleDollarFirst(content []byte, before rune) (rune, bool) {
+	if len(content) <= 1 || unicode.IsLetter(before) || unicode.IsNumber(before) {
+		return 0, false
+	}
+	first, _ := utf8.DecodeRune(content[1:])
+	if unicode.IsSpace(first) || first == '(' || first == '{' {
+		return 0, false
+	}
+	return first, true
 }
 
 func parseDigitInlineMath(content []byte, base int, block text.Reader) ast.Node {
@@ -467,14 +493,15 @@ func healOpenAlphaMath(content []byte, base int, block text.Reader, pc parser.Co
 		return nil
 	}
 	trimmed := bytes.TrimRight(content[1:], " \t")
-	if len(trimmed) == 0 || len(trimmed) > maxInlineMathBytes || isShellVariable(trimmed) {
-		return nil
-	}
-	if base+1+len(trimmed) != fc.frontier {
+	if !validOpenAlphaBody(trimmed) || base+1+len(trimmed) != fc.frontier {
 		return nil
 	}
 	block.Advance(len(content))
 	return newInlineMathNode(base, base+len(content), base+1, base+1+len(trimmed))
+}
+
+func validOpenAlphaBody(trimmed []byte) bool {
+	return len(trimmed) > 0 && len(trimmed) <= maxInlineMathBytes && !isShellVariable(trimmed)
 }
 
 func validClosedInlineBody(content []byte, closeIdx int, body []byte) bool {

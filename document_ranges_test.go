@@ -16,15 +16,19 @@ func TestBlocksCoverOnlyOriginalSourceRanges(t *testing.T) {
 	}
 	for _, sample := range cases {
 		t.Run(sample.ID, func(t *testing.T) {
-			source := sample.Markdown
-			blocks := marksani.Blocks([]byte(source))
-			checkBlockRanges(t, blocks, marksani.Span{End: len(source)})
-			for _, block := range blocks {
-				visitRuns(block, func(run marksani.Run) {
-					if !utf8.ValidString(run.Text) || !utf8.ValidString(source[run.Span.Start:run.Span.End]) {
-						t.Fatalf("run splits a scalar: %+v in %q", run, source)
-					}
-				})
+			checkDocumentRanges(t, sample.Markdown, marksani.Blocks([]byte(sample.Markdown)))
+			checkDocumentRanges(t, sample.Markdown, marksani.PreviewBlocks([]byte(sample.Markdown)))
+		})
+	}
+}
+
+func checkDocumentRanges(t *testing.T, source string, blocks []marksani.Block) {
+	t.Helper()
+	checkBlockRanges(t, blocks, marksani.Span{End: len(source)})
+	for _, block := range blocks {
+		visitRuns(block, func(run marksani.Run) {
+			if !utf8.ValidString(run.Text) || !utf8.ValidString(source[run.Span.Start:run.Span.End]) {
+				t.Fatalf("run splits a scalar: %+v in %q", run, source)
 			}
 		})
 	}

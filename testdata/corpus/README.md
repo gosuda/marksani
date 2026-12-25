@@ -38,26 +38,26 @@ Inline kinds:
 ## Renderer checks
 
 `TestCorpusMeaning` assigns every case ID to a final-output profile or an
-explicit exclusion. A new ID needs a reviewed entry. All rows still run
-through the source range checks, including those excluded from the
-semantic comparison.
+explicit exclusion, while `TestCorpusPreviewMeaning` checks every row tagged
+with an `H1`–`H24` healing rule against `PreviewBlocks`. A new ID needs a
+reviewed entry. All rows run through `TestBlocksCoverOnlyOriginalSourceRanges`
+for both `Blocks` and `PreviewBlocks`.
 
-| Rows | Final block check |
+| Rows | Renderer check |
 | --- | --- |
-| CommonMark, CJK, fences, GFM except 621 to 631 | Compare structure and visible runs. |
+| CommonMark, CJK, fences, GFM except 621 to 631 | Compare final structure and visible runs in `TestCorpusMeaning`. |
 | GFM 621 to 631 | Excluded because extended autolinks are disabled. |
-| Tables 2 and 4 | Compare cell structure, alignment and text. |
-| Table 1 | Excluded because the missing delimiter row requires H24. |
-| Table 3 | Excluded because the default table syntax requires a backslash before a pipe inside inline code. |
-| Math 7 to 22 | Check ordinary Markdown for these literal and protected examples. In math-19 the root leaves the dollars and newline visible. The separate math scanner can recognize a multiline formula. |
-| Other math rows | Excluded because a renderer with math enabled produced the reference trees. |
-| Healing | Excluded because these trees describe a provisional repair stage. The default preview and final result can both differ from a healing tree. |
+| Tables 2, 3 and 4 | Compare cell structure, alignment, inline code pipes and text in `TestCorpusMeaning`. |
+| Table 1 | Checked in `TestCorpusPreviewMeaning` because the missing delimiter row exercises H24 preview repair. |
+| Math 1 to 28 | Compare inline and display math plus literal, currency, length and opaque-region controls in `TestCorpusMeaning`. |
+| Healing 1 to 72 | Checked in `TestCorpusPreviewMeaning` across all `heal`, `keep` and `opaque` cases for H1 through H24. |
 
 The block comparison includes heading levels, list starts, task state,
-code language, hard breaks, inline styles and image labels. It ignores
-raw markup and link destinations because the output policies differ.
-It combines adjacent text runs with the same style, accounts for tight
-list paragraphs and restores the reference newline in unfinished code.
+code language, hard breaks, inline styles, pending link state, math runs
+and image labels. It ignores raw markup and link destinations because the
+output policies differ. It combines adjacent text runs with the same style,
+accounts for tight list paragraphs and restores the reference newline in
+unfinished code.
 
 For supported rows with reference HTML, the test also compares final HTML
 after adapting void tags and table alignment spelling. It excludes this

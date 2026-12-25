@@ -150,7 +150,7 @@ func checkBlockSplit(t *testing.T, src []byte, cut int) {
 	var s marksani.BlockStream
 	feedBlocks(t, &s, src[:cut])
 	p := s.Preview()
-	if p.Final || p.Through != cut || !reflect.DeepEqual(slices.Concat(p.Sealed, p.Tail), marksani.Blocks(src[:cut])) {
+	if p.Final || p.Through != cut || !reflect.DeepEqual(slices.Concat(p.Sealed, p.Tail), marksani.PreviewBlocks(src[:cut])) {
 		t.Fatalf("preview changed meaning at byte %d of %.100q", cut, src)
 	}
 	feedBlocks(t, &s, src[cut:])

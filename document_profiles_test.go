@@ -31,16 +31,25 @@ func corpusProfiles() map[string]string {
 		{"cjk", 1, 32, ""},
 		{"fences", 1, 7, ""},
 		{"tables", 1, 1, "Missing delimiter rows require H24 preview repairs."},
-		{"tables", 2, 2, ""},
-		{"tables", 3, 3, "The table dialect requires an escaped pipe even in a code span."},
-		{"tables", 4, 4, ""},
-		{"math", 1, 6, "The root renderer does not enable the math profile."},
-		{"math", 7, 22, ""},
-		{"math", 23, 28, "The root renderer does not enable the math profile."},
+		{"tables", 2, 4, ""},
+		{"math", 1, 28, ""},
 		{"healing", 1, 72, "Provisional repairs apply only to the healing preview."},
 	} {
 		for i := p.first; i <= p.last; i++ {
 			profiles[fmt.Sprintf("%s-%d", p.family, i)] = p.exclusion
+		}
+	}
+	return profiles
+}
+
+func previewProfiles() map[string]bool {
+	profiles := make(map[string]bool)
+	for _, p := range []profile{
+		{"tables", 1, 1, ""},
+		{"healing", 1, 72, ""},
+	} {
+		for i := p.first; i <= p.last; i++ {
+			profiles[fmt.Sprintf("%s-%d", p.family, i)] = true
 		}
 	}
 	return profiles
@@ -70,12 +79,36 @@ func TestCorpusMeaning(t *testing.T) {
 	}
 }
 
+func TestCorpusPreviewMeaning(t *testing.T) {
+	rows, err := corpus.Load(os.DirFS("testdata/corpus"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles := previewProfiles()
+	for _, row := range rows {
+		if row.Rule == "" {
+			continue
+		}
+		ok := profiles[row.ID]
+		delete(profiles, row.ID)
+		t.Run(row.ID, func(t *testing.T) {
+			if !ok {
+				t.Fatal("no preview profile")
+			}
+			checkPreviewMeaning(t, row)
+		})
+	}
+	for id := range profiles {
+		t.Errorf("%s: preview profile lacks a row", id)
+	}
+}
+
 func checkMeaning(t *testing.T, row corpus.Case) {
 	t.Helper()
 	src := []byte(row.Markdown)
 	var got, want meaning
 	got.blocks(marksani.Blocks(src), false)
-	want.nodes(row.Expected.Children, 0)
+	want.nodes(row.Expected.Children, 0, false)
 	if !slices.Equal(got, want) {
 		t.Errorf("blocks for %q\n got %#v\nwant %#v", row.Markdown, got, want)
 	}
@@ -84,6 +117,17 @@ func checkMeaning(t *testing.T, row corpus.Case) {
 		if h := marksani.Render(src); h != wantHTML {
 			t.Errorf("HTML for %q\n got %q\nwant %q", row.Markdown, h, wantHTML)
 		}
+	}
+}
+
+func checkPreviewMeaning(t *testing.T, row corpus.Case) {
+	t.Helper()
+	src := []byte(row.Markdown)
+	var got, want meaning
+	got.blocks(marksani.PreviewBlocks(src), false)
+	want.nodes(row.Expected.Children, 0, false)
+	if !slices.Equal(got, want) {
+		t.Errorf("preview blocks for %q (%s)\n got %#v\nwant %#v", row.Markdown, row.Rule, got, want)
 	}
 }
 
@@ -102,34 +146,41 @@ var htmlSpelling = strings.NewReplacer(
 type event struct {
 	kind, text string
 	style      marksani.Style
+	pending    bool
 }
 
 type meaning []event
 
-func (m *meaning) emit(kind, text string, style marksani.Style) {
+func (m *meaning) emit(kind, text string, style marksani.Style, pending bool) {
 	n := len(*m)
-	if kind == "text" && n > 0 && (*m)[n-1].kind == kind && (*m)[n-1].style == style {
+	if n > 0 && canMergeText((*m)[n-1], kind, style, pending) {
 		(*m)[n-1].text += text
 		return
 	}
-	*m = append(*m, event{kind, text, style})
+	*m = append(*m, event{kind: kind, text: text, style: style, pending: pending})
+}
+
+func canMergeText(prev event, kind string, style marksani.Style, pending bool) bool {
+	return kind == "text" && prev.kind == "text" && prev.style == style && prev.pending == pending
 }
 
 var leafStyle = map[string]marksani.Style{"strong": marksani.Strong, "emphasis": marksani.Emphasis, "strike": marksani.Strike}
 
-func (m *meaning) nodes(nodes []corpus.Node, style marksani.Style) {
+func (m *meaning) nodes(nodes []corpus.Node, style marksani.Style, pending bool) {
 	for i, n := range nodes {
 		switch n.Kind {
 		case "html", "html_block":
 			continue
+		case "pending_link":
+			m.nodes(n.Children, style, true)
 		case "strong", "emphasis", "strike", "link", "body", "head":
-			m.nodes(n.Children, style|leafStyle[n.Kind])
+			m.nodes(n.Children, style|leafStyle[n.Kind], pending)
 		case "break":
-			m.emit("break", "\n", style)
-		case "text", "code", "image":
-			m.emit(n.Kind, referenceLabel(nodes, i), style)
+			m.emit("break", "\n", style, pending)
+		case "text", "code", "image", "pending_image", "math":
+			m.emit(n.Kind, referenceLabel(nodes, i), style, pending)
 		case "checkbox":
-			m.emit("task", strconv.FormatBool(*n.Checked), 0)
+			m.emit("task", strconv.FormatBool(*n.Checked), 0, false)
 		default:
 			m.container(n)
 		}
@@ -164,12 +215,12 @@ func (m *meaning) container(n corpus.Node) {
 			value = *n.Info
 		}
 	}
-	m.emit(kind, value, 0)
-	if n.Kind == "code_block" && *n.Text != "" {
-		m.emit("text", *n.Text, 0)
+	m.emit(kind, value, 0, false)
+	if (n.Kind == "code_block" || n.Kind == "display_math") && *n.Text != "" {
+		m.emit("text", *n.Text, 0, false)
 	}
-	m.nodes(n.Children, 0)
-	m.emit("end", "", 0)
+	m.nodes(n.Children, 0, false)
+	m.emit("end", "", 0, false)
 }
 
 var blockKinds = map[marksani.BlockKind]string{
@@ -184,16 +235,16 @@ func (m *meaning) blocks(blocks []marksani.Block, tight bool) {
 			continue
 		}
 		kind, value := eventKind(b)
-		m.emit(kind, value, 0)
+		m.emit(kind, value, 0, false)
 		if b.Task != "" {
-			m.emit("task", strconv.FormatBool(b.Task == marksani.TaskDone), 0)
+			m.emit("task", strconv.FormatBool(b.Task == marksani.TaskDone), 0, false)
 		}
 		m.runs(b.Runs)
 		if needsFinalLF(b) {
-			m.emit("text", "\n", 0)
+			m.emit("text", "\n", 0, false)
 		}
 		m.blocks(b.Children, b.Tight || b.Kind == marksani.ListItem && tight)
-		m.emit("end", "", 0)
+		m.emit("end", "", 0, false)
 	}
 }
 
@@ -228,7 +279,7 @@ func (m *meaning) runs(runs []marksani.Run) {
 		if r.Kind == marksani.HardBreak {
 			kind = "break"
 		}
-		m.emit(kind, r.Text, r.Style)
+		m.emit(kind, r.Text, r.Style, r.PendingLink)
 	}
 }
 
@@ -245,7 +296,7 @@ func TestMeaningRejectsWrongHeadingAndLabel(t *testing.T) {
 	} {
 		var want meaning
 		child := corpus.Node{Kind: "text", Text: &tc.label}
-		want.nodes([]corpus.Node{{Kind: tc.kind, Children: []corpus.Node{child}}}, 0)
+		want.nodes([]corpus.Node{{Kind: tc.kind, Children: []corpus.Node{child}}}, 0, false)
 		if slices.Equal(got, want) != tc.matches {
 			t.Errorf("comparing %s %q to the same rendered heading, want match = %v", tc.kind, tc.label, tc.matches)
 		}

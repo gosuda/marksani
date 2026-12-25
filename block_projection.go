@@ -12,7 +12,7 @@ import (
 )
 
 func sourceGroupEnd(node ast.Node) ast.Node {
-	for next := node.NextSibling(); next != nil && next.Pos() < node.Pos(); next = node.NextSibling() {
+	for next := node.NextSibling(); next != nil && next.Pos() < node.Pos(); next = next.NextSibling() {
 		node = next
 	}
 	return node
@@ -27,7 +27,7 @@ func (p projection) appendChildren(blocks []Block, parent ast.Node, end int) []B
 			limit = bytes.LastIndexByte(p.src[:start], '\n') + 1
 		}
 		if node != last {
-			start := p.containerContentStart(parent, last.Pos())
+			start := p.literalStart(parent, last.Pos())
 			stop := p.containerEnd(node, limit)
 			blocks = append(blocks, literalBlock(p.span(start, stop), p.src[start:stop]))
 			node = last
@@ -40,7 +40,7 @@ func (p projection) appendChildren(blocks []Block, parent ast.Node, end int) []B
 	return blocks
 }
 
-func (p projection) containerContentStart(parent ast.Node, content int) int {
+func (p projection) literalStart(parent ast.Node, content int) int {
 	line := bytes.LastIndexByte(p.src[:content], '\n') + 1
 	if parent.Kind() == ast.KindDocument {
 		return line
@@ -96,12 +96,7 @@ func (p projection) block(node ast.Node, limit int) Block {
 	case *ast.Paragraph:
 		return p.paragraphBlock(n, start)
 	case *ast.Heading:
-		lastLine := start
-		if n.HeadingKind == ast.HeadingKindSetext {
-			lines := n.Source()
-			lastLine = p.lineEnd(lines[len(lines)-1].Start)
-		}
-		return Block{Kind: Heading, Level: n.Level, Span: p.span(start, p.lineEnd(lastLine)), Runs: p.inlines(n)}
+		return p.headingBlock(n, start)
 	case *ast.ThematicBreak:
 		return Block{Kind: Rule, Span: p.span(start, p.lineEnd(start))}
 	case *ast.CodeBlock:
@@ -114,6 +109,15 @@ func (p projection) block(node ast.Node, limit int) Block {
 		return p.containerBlock(n, limit)
 	}
 	return Block{}
+}
+
+func (p projection) headingBlock(n *ast.Heading, start int) Block {
+	lastLine := start
+	if n.HeadingKind == ast.HeadingKindSetext {
+		lines := n.Source()
+		lastLine = p.lineEnd(lines[len(lines)-1].Start)
+	}
+	return Block{Kind: Heading, Level: n.Level, Span: p.span(start, p.lineEnd(lastLine)), Runs: p.inlines(n)}
 }
 
 func (p projection) paragraphBlock(n *ast.Paragraph, start int) Block {
@@ -185,10 +189,13 @@ func (p projection) codeBlock(node *ast.CodeBlock, limit int) Block {
 		end = lines[len(lines)-1].Stop
 	}
 	if node.CodeBlockKind == ast.CodeBlockKindIndented {
-		start = max(p.codeIndentStart(lines[0]), p.containerContentStart(node.Parent(), lines[0].Start))
+		start = p.codeIndentStart(lines[0])
 	} else {
 		width := util.TrimLeftLength(p.src[start:], p.src[start:start+1])
-		language, _ := node.Language(p.src)
+		language, found := node.Language(p.src)
+		if !found {
+			language = string(bytes.Trim(p.src[start+width:p.lineEnd(start)], " \t\r\n\v\f"))
+		}
 		block.Language = displayText(language)
 		block.Fence = OpenFence
 		closer := bytes.TrimLeft(p.src[end:limit], " \t>")

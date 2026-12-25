@@ -128,9 +128,16 @@ func blockReachesFrontier(parent ast.Node, src []byte, frontier int) bool {
 	return segmentReachesFrontier(src, lines[len(lines)-1], frontier)
 }
 
-func healFrontierCodeSpan(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
+func activeHealContext(parent ast.Node, src []byte, pc parser.Context) (*fragmentContext, bool) {
 	fc, ok := pc.(*fragmentContext)
-	if !ok || !fc.heal || !blockReachesFrontier(parent, block.Source(), fc.frontier) {
+	if !ok || !fc.heal || !blockReachesFrontier(parent, src, fc.frontier) {
+		return nil, false
+	}
+	return fc, true
+}
+
+func healFrontierCodeSpan(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
+	if _, ok := activeHealContext(parent, block.Source(), pc); !ok {
 		return nil
 	}
 	line, seg := block.PeekLine()
@@ -199,14 +206,18 @@ type pendingLinkParser struct{}
 func (pendingLinkParser) Trigger() []byte { return []byte{'!', '[', ']'} }
 
 func (pendingLinkParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
-	fc, ok := pc.(*fragmentContext)
-	if !ok || !fc.heal || !blockReachesFrontier(parent, block.Source(), fc.frontier) {
+	fc, ok := activeHealContext(parent, block.Source(), pc)
+	if !ok {
 		return nil
 	}
 	line, seg := block.PeekLine()
 	if line[0] == ']' {
 		return finishPendingLinkOrImage(parent, block, seg.Start, fc)
 	}
+	return openPendingLinkOrImage(line, seg.Start, block, fc)
+}
+
+func openPendingLinkOrImage(line []byte, startPos int, block text.Reader, fc *fragmentContext) ast.Node {
 	isImage := line[0] == '!'
 	if isImage && (len(line) < 2 || line[1] != '[') {
 		return nil
@@ -218,16 +229,16 @@ func (pendingLinkParser) Parse(parent ast.Node, block text.Reader, pc parser.Con
 	if isImage {
 		openLen = 2
 	}
-	closeBracket, ok := findPendingLabelClose(block.Source(), seg.Start+openLen, fc.frontier, isImage)
+	closeBracket, ok := findPendingLabelClose(block.Source(), startPos+openLen, fc.frontier, isImage)
 	if !ok || !scanPendingDestination(block.Source(), closeBracket+1, fc.frontier) {
 		return nil
 	}
 	marker := newPendingMarkerNode()
 	fc.activePending = &pendingOpen{
 		isImage:  isImage,
-		startPos: seg.Start,
+		startPos: startPos,
 		closePos: closeBracket,
-		bottom:   pc.LastDelimiter(),
+		bottom:   fc.LastDelimiter(),
 		marker:   marker,
 	}
 	block.Advance(openLen)
@@ -280,7 +291,7 @@ func findPendingLabelClose(src []byte, from, frontier int, isImage bool) (int, b
 			depth++
 		case ']':
 			if depth == 0 {
-				return i, i+1 < frontier && src[i+1] == '('
+				return i, true
 			}
 			depth--
 		}
@@ -289,6 +300,9 @@ func findPendingLabelClose(src []byte, from, frontier int, isImage bool) (int, b
 }
 
 func scanPendingDestination(src []byte, openParen, frontier int) bool {
+	if openParen >= frontier || src[openParen] != '(' {
+		return false
+	}
 	pos := skipInlineSpaces(src, openParen+1, frontier)
 	if pos >= frontier {
 		return true
@@ -331,37 +345,44 @@ func scanAngleDestination(src []byte, pos, frontier int) (int, bool) {
 	return frontier, false
 }
 
+type bareStep struct {
+	next   int
+	parens int
+	stop   bool
+	closed bool
+}
+
 func scanBareDestination(src []byte, pos, frontier int) (int, bool) {
 	parens := 0
 	for pos < frontier {
 		if src[pos] <= ' ' {
 			return pos, false
 		}
-		var stop, closed bool
-		pos, parens, stop, closed = stepBareByte(src, pos, parens)
-		if stop {
-			return pos, closed
+		step := stepBareByte(src, pos, parens)
+		if step.stop {
+			return step.next, step.closed
 		}
+		pos, parens = step.next, step.parens
 	}
 	return frontier, false
 }
 
-func stepBareByte(src []byte, pos, parens int) (int, int, bool, bool) {
+func stepBareByte(src []byte, pos, parens int) bareStep {
 	switch src[pos] {
 	case '\\':
-		return pos + 2, parens, false, false
+		return bareStep{next: pos + 2, parens: parens}
 	case '(':
 		if parens >= 32 {
-			return pos, parens, true, true
+			return bareStep{next: pos, parens: parens, stop: true, closed: true}
 		}
-		return pos + 1, parens + 1, false, false
+		return bareStep{next: pos + 1, parens: parens + 1}
 	case ')':
 		if parens == 0 {
-			return pos + 1, 0, true, true
+			return bareStep{next: pos + 1, stop: true, closed: true}
 		}
-		return pos + 1, parens - 1, false, false
+		return bareStep{next: pos + 1, parens: parens - 1}
 	}
-	return pos + 1, parens, false, false
+	return bareStep{next: pos + 1, parens: parens}
 }
 
 func scanPendingTitleTail(src []byte, pos, frontier int) bool {
@@ -412,8 +433,8 @@ type incompleteHTMLParser struct{}
 func (incompleteHTMLParser) Trigger() []byte { return []byte{'<'} }
 
 func (incompleteHTMLParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
-	fc, ok := pc.(*fragmentContext)
-	if !ok || !fc.heal || !blockReachesFrontier(parent, block.Source(), fc.frontier) {
+	fc, ok := activeHealContext(parent, block.Source(), pc)
+	if !ok {
 		return nil
 	}
 	line, seg := block.PeekLine()
@@ -436,48 +457,77 @@ type healDelimiterParser struct{}
 
 func (healDelimiterParser) Trigger() []byte { return []byte{'*', '_', '~'} }
 
-func (healDelimiterParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
-	fc, ok := pc.(*fragmentContext)
-	if !ok || !fc.heal || !blockReachesFrontier(parent, block.Source(), fc.frontier) {
-		return nil
-	}
-	fc.countDelimRun(parent)
+type delimScan struct {
+	src    []byte
+	start  int
+	n      int
+	mark   byte
+	before rune
+	after  rune
+	val    text.SingleLineValue
+}
+
+func newDelimScan(block text.Reader) delimScan {
 	line, seg := block.PeekLine()
 	mark := line[0]
 	n := 1
 	for n < len(line) && line[n] == mark {
 		n++
 	}
-	before := block.PrecedingCharacter()
 	after := ' '
 	if n < len(line) {
 		after, _ = utf8.DecodeRune(line[n:])
 	}
-	val := text.NewSingleLineValueFromSegment(seg.WithStop(seg.Start+n), block.Decoder())
-	src := block.Source()
-	if closer := tryPartialTrailingCloser(mark, n, seg.Start, before, val, fc); closer != nil {
-		block.Advance(n)
+	return delimScan{
+		src:    block.Source(),
+		start:  seg.Start,
+		n:      n,
+		mark:   mark,
+		before: block.PrecedingCharacter(),
+		after:  after,
+		val:    text.NewSingleLineValueFromSegment(seg.WithStop(seg.Start+n), block.Decoder()),
+	}
+}
+
+func (healDelimiterParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
+	fc, ok := activeHealContext(parent, block.Source(), pc)
+	if !ok {
+		return nil
+	}
+	fc.countDelimRun(parent)
+	scan := newDelimScan(block)
+	if closer := scan.partialTrailingCloser(parent, fc); closer != nil {
+		block.Advance(scan.n)
 		fc.PushDelimiter(closer)
 		return closer
 	}
-	block.Advance(n)
-	if mark == '~' && n != 2 {
-		return ast.NewText(val)
+	block.Advance(scan.n)
+	return scan.emitDelimiter(parent, fc)
+}
+
+func (s delimScan) emitDelimiter(parent ast.Node, fc *fragmentContext) ast.Node {
+	if s.mark == '~' && s.n != 2 {
+		return ast.NewText(s.val)
 	}
-	open, closeRun := computeFlanking(src, seg.Start, mark, before, after)
-	if open && !closeRun && tryPunctuationCloser(src, mark, n, seg.Start, before, fc) {
-		open, closeRun = false, true
-	}
+	open, closeRun := s.resolveFlanking(parent, fc)
 	if !open && !closeRun {
-		return ast.NewText(val)
+		return ast.NewText(s.val)
 	}
-	d := inline.NewDelimiter(open, closeRun, n, mark)
-	d.Value = val
+	d := inline.NewDelimiter(open, closeRun, s.n, s.mark)
+	d.Value = s.val
 	fc.PushDelimiter(d)
 	if open {
-		fc.recordOpener(parent, src, seg.Start, n, mark, before, after, d)
+		s.recordOpener(parent, fc, d)
 	}
 	return d
+}
+
+func (s delimScan) resolveFlanking(parent ast.Node, fc *fragmentContext) (bool, bool) {
+	open, closeRun := s.flanking()
+	if open && !closeRun && fc.delimRuns[parent] <= maxHealedDelimiterRuns && s.punctuationCloser(fc) {
+		return false, true
+	}
+	return open, closeRun
 }
 
 func (fc *fragmentContext) countDelimRun(parent ast.Node) {
@@ -487,34 +537,38 @@ func (fc *fragmentContext) countDelimRun(parent ast.Node) {
 	fc.delimRuns[parent]++
 }
 
-func tryPartialTrailingCloser(mark byte, n, start int, before rune, val text.SingleLineValue, fc *fragmentContext) *parser.Delimiter {
-	if n != 1 || mark == '_' || start+1 != fc.frontier || util.IsSpaceRune(before) {
+func (s delimScan) partialTrailingCloser(parent ast.Node, fc *fragmentContext) *parser.Delimiter {
+	if fc.delimRuns[parent] > maxHealedDelimiterRuns || !s.eligiblePartialCloser(fc.frontier) {
 		return nil
 	}
 	for d := fc.LastDelimiter(); d != nil; d = d.Previous() {
-		if d.Char != mark || !d.CanOpen {
+		if d.Char != s.mark || !d.CanOpen {
 			continue
 		}
 		if d.OriginalLength != 2 || d.NextSibling() == nil {
 			return nil
 		}
-		closer := inline.NewDelimiter(false, true, 2, mark)
-		closer.Value = val
+		closer := inline.NewDelimiter(false, true, 2, s.mark)
+		closer.Value = s.val
 		return closer
 	}
 	return nil
 }
 
-func computeFlanking(src []byte, start int, mark byte, before, after rune) (bool, bool) {
-	if mark == '_' {
-		leftFlank := commonMarkFlanks(before, after)
-		rightFlank := commonMarkFlanks(after, before)
-		open := leftFlank && (!rightFlank || util.IsPunctRune(before))
-		closeRun := rightFlank && (!leftFlank || util.IsPunctRune(after))
+func (s delimScan) eligiblePartialCloser(frontier int) bool {
+	return s.n == 1 && s.mark != '_' && s.start+1 == frontier && !util.IsSpaceRune(s.before)
+}
+
+func (s delimScan) flanking() (bool, bool) {
+	if s.mark == '_' {
+		leftFlank := commonMarkFlanks(s.before, s.after)
+		rightFlank := commonMarkFlanks(s.after, s.before)
+		open := leftFlank && (!rightFlank || util.IsPunctRune(s.before))
+		closeRun := rightFlank && (!leftFlank || util.IsPunctRune(s.after))
 		return open, closeRun
 	}
-	left := inline.Preceding(src[:start], before)
-	return inline.Flanks(left, after), inline.Flanks(after, left)
+	left := inline.Preceding(s.src[:s.start], s.before)
+	return inline.Flanks(left, s.after), inline.Flanks(s.after, left)
 }
 
 func commonMarkFlanks(outside, inside rune) bool {
@@ -524,33 +578,43 @@ func commonMarkFlanks(outside, inside rune) bool {
 	return !util.IsPunctRune(inside) || util.IsSpaceRune(outside) || util.IsPunctRune(outside)
 }
 
-func tryPunctuationCloser(src []byte, mark byte, n, start int, before rune, fc *fragmentContext) bool {
-	if n > 2 || !util.IsPunctRune(before) || bytes.IndexByte(src[start+n:fc.frontier], mark) >= 0 {
+func (s delimScan) punctuationCloser(fc *fragmentContext) bool {
+	if s.n > 2 || !util.IsPunctRune(s.before) || bytes.IndexByte(s.src[s.start+s.n:fc.frontier], s.mark) >= 0 {
 		return false
 	}
 	for d := fc.LastDelimiter(); d != nil; d = d.Previous() {
-		if d.Char == mark && d.CanOpen && d.Length == n && d.NextSibling() != nil {
+		if matchesOpenDelimiter(d, s.mark, s.n) {
 			return true
 		}
 	}
 	return false
 }
 
-func (fc *fragmentContext) recordOpener(parent ast.Node, src []byte, start, n int, mark byte, before, after rune, d *parser.Delimiter) {
+func matchesOpenDelimiter(d *parser.Delimiter, mark byte, n int) bool {
+	return d.Char == mark && d.CanOpen && d.Length == n && d.NextSibling() != nil
+}
+
+func (s delimScan) recordOpener(parent ast.Node, fc *fragmentContext, d *parser.Delimiter) {
 	if fc.pushedDelims == nil {
 		fc.pushedDelims = make(map[ast.Node][]delimRecord)
 	}
-	left := inline.Preceding(src[:start], before)
-	intraword := mark == '*' && !util.IsSpaceRune(left) && !util.IsPunctRune(left) && !inline.IsCJK(left) && !inline.IsCJK(after)
-	escapedPrev := start >= 2 && src[start-1] == mark && oddBackslashesBefore(src, start-1)
+	left := inline.Preceding(s.src[:s.start], s.before)
+	escapedPrev := s.start >= 2 && s.src[s.start-1] == s.mark && oddBackslashesBefore(s.src, s.start-1)
 	fc.pushedDelims[parent] = append(fc.pushedDelims[parent], delimRecord{
 		delim:       d,
-		start:       start,
-		origLen:     n,
-		char:        mark,
+		start:       s.start,
+		origLen:     s.n,
+		char:        s.mark,
 		escapedPrev: escapedPrev,
-		intraword:   intraword,
+		intraword:   isIntrawordOpener(s.mark, left, s.after),
 	})
+}
+
+func isIntrawordOpener(mark byte, left, after rune) bool {
+	if mark != '*' && mark != '~' {
+		return false
+	}
+	return !util.IsSpaceRune(left) && !util.IsPunctRune(left) && !inline.IsCJK(left) && !inline.IsCJK(after)
 }
 
 func applyFrontierRepairs(src []byte, doc ast.Node, fc *fragmentContext) {
@@ -728,19 +792,8 @@ func healListComparison(src []byte, doc ast.Node, frontier int) {
 }
 
 func tryConvertListComparison(src []byte, li *ast.ListItem, frontier int) bool {
-	if li.ChildCount() != 1 {
-		return false
-	}
-	bq, ok := li.FirstChild().(*ast.Blockquote)
-	if !ok || bq.ChildCount() != 1 || bytes.IndexByte(src[li.Pos():bq.Pos()], '\n') >= 0 {
-		return false
-	}
-	bqPara, ok := bq.FirstChild().(*ast.Paragraph)
-	if !ok || len(bqPara.Source()) != 1 {
-		return false
-	}
-	seg := bqPara.Source()[0]
-	if !segmentReachesFrontier(src, seg, frontier) || !startsWithComparisonRHS(src[bq.Pos()+1:frontier]) {
+	bq, seg, ok := singleParagraphQuote(li, src)
+	if !ok || !segmentReachesFrontier(src, seg, frontier) || !startsWithComparisonRHS(src[bq.Pos()+1:frontier]) {
 		return false
 	}
 	para := ast.NewParagraph()
@@ -749,6 +802,21 @@ func tryConvertListComparison(src []byte, li *ast.ListItem, frontier int) bool {
 	para.AppendChild(ast.NewText(text.NewSingleLineValueFromIndex(text.NewIndex(bq.Pos(), frontier), text.IdentityDecoder)))
 	li.ReplaceChild(bq, para)
 	return true
+}
+
+func singleParagraphQuote(li *ast.ListItem, src []byte) (*ast.Blockquote, text.Segment, bool) {
+	if li.ChildCount() != 1 {
+		return nil, text.Segment{}, false
+	}
+	bq, ok := li.FirstChild().(*ast.Blockquote)
+	if !ok || bq.ChildCount() != 1 || bytes.IndexByte(src[li.Pos():bq.Pos()], '\n') >= 0 {
+		return nil, text.Segment{}, false
+	}
+	bqPara, ok := bq.FirstChild().(*ast.Paragraph)
+	if !ok || len(bqPara.Source()) != 1 {
+		return nil, text.Segment{}, false
+	}
+	return bq, bqPara.Source()[0], true
 }
 
 func startsWithComparisonRHS(afterGT []byte) bool {
