@@ -6,7 +6,7 @@ Call `Scan(source)` on Markdown text. Each match has two half-open byte ranges. 
 
 `Open` means no matching closer was found. Show the source and keep it pending. Never parse a guessed closer. Scan the mutable paragraph again when it grows. A digit or letter in the next chunk can invalidate a closing `$`. For example, `$x$3` stays open. In `$x$3 and $z$`, the scanner resumes at the next unescaped dollar and returns only `$z$`. A matched backtick span also ends the search. A formula cannot cross it or close inside it. Only commit matches when the enclosing text is final.
 
-Pass `source[m.Body.Start:m.Body.End]` to `Parse`. On success, `Formula.Source` holds those exact bytes. On refusal, `*Error` holds the same `Source`, a diagnostic `Code`, a byte `Span` relative to the body and a message. Use `Formula.Spoken()` for a reading without fonts. For example, `\frac{a}{b}` reads as “fraction a over b end fraction”. Treat the parsed tree and its slices as read-only.
+Pass `source[m.Body.Start:m.Body.End]` to `Parse`. On success, `Formula.Source` holds those exact bytes. On refusal, `*Error` holds the same `Source`, a diagnostic `Code`, a byte `Span` relative to the body and a message. Use `Formula.Spoken()` for a reading without fonts or `Formula.Term()` to pass a read-only `termmath.Expression` view to `termmath.Linearize`. For example, `\frac{a}{b}` reads as “fraction a over b end fraction”. Treat the parsed tree and its slices as read-only.
 
 ## Drawing
 
