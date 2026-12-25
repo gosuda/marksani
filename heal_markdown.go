@@ -815,10 +815,12 @@ func tryConvertListComparison(src []byte, li *ast.ListItem, frontier int) bool {
 	if !ok || !segmentReachesFrontier(src, seg, frontier) || !startsWithComparisonRHS(src[bq.Pos()+1:frontier]) {
 		return false
 	}
-	para := ast.NewParagraph()
+	para := bq.FirstChild().(*ast.Paragraph)
+	bq.RemoveChild(para)
 	para.SetPos(bq.Pos())
 	para.SetSource([]text.Segment{text.NewSegment(bq.Pos(), seg.Stop)})
-	para.AppendChild(ast.NewText(text.NewSingleLineValueFromIndex(text.NewIndex(bq.Pos(), frontier), text.IdentityDecoder)))
+	prefix := ast.NewText(text.NewSingleLineValueFromIndex(text.NewIndex(bq.Pos(), seg.Start), text.NewDecoder()))
+	para.InsertBefore(para.FirstChild(), prefix)
 	li.ReplaceChild(bq, para)
 	return true
 }
