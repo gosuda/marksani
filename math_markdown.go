@@ -30,6 +30,7 @@ type displayMathNode struct {
 	spanEnd   int
 	closer    string
 	openLine  text.Segment
+	closeLine text.Segment
 	segments  []text.Segment
 	closed    bool
 }
@@ -74,7 +75,7 @@ func (displayMathBlockParser) CanInterruptParagraph() bool { return true }
 
 func (displayMathBlockParser) CanAcceptIndentedLine() bool { return false }
 
-func (displayMathBlockParser) Open(_ ast.Node, reader text.Reader, pc parser.Context) (ast.Node, parser.State) {
+func (displayMathBlockParser) Open(parent ast.Node, reader text.Reader, pc parser.Context) (ast.Node, parser.State) {
 	line, seg := reader.PeekLine()
 	width, pos := util.IndentWidth(line, reader.LineOffset())
 	if width > 3 || pos >= len(line) {
@@ -85,7 +86,7 @@ func (displayMathBlockParser) Open(_ ast.Node, reader text.Reader, pc parser.Con
 		return single, parser.NoChildren
 	}
 	fc := pc.(*fragmentContext)
-	if multi := tryMultilineDisplayMath(src, seg, pos, fc); multi != nil {
+	if multi := tryMultilineDisplayMath(parent, src, seg, pos, fc); multi != nil {
 		return multi, parser.NoChildren
 	}
 	return nil, parser.NoChildren
@@ -101,6 +102,7 @@ func (displayMathBlockParser) Continue(node ast.Node, reader text.Reader, _ pars
 	if width <= 3 && bytes.Equal(bytes.TrimRight(line[pos:], " \t\n"), []byte(n.closer)) {
 		n.closed = true
 		n.spanEnd = seg.Stop
+		n.closeLine = text.NewSegment(seg.Start+pos, seg.Stop)
 		reader.AdvanceToEOL()
 		return parser.Close
 	}
@@ -173,14 +175,14 @@ func displayMathEnvName(trimmed []byte) (string, bool) {
 	}
 }
 
-func tryMultilineDisplayMath(src []byte, seg text.Segment, pos int, fc *fragmentContext) *displayMathNode {
+func tryMultilineDisplayMath(parent ast.Node, src []byte, seg text.Segment, pos int, fc *fragmentContext) *displayMathNode {
 	start := seg.Start + pos
 	trimmed := bytes.TrimRight(src[start:seg.Stop], " \t\n")
 	openLen, closer := singleLineMathPair(trimmed)
 	if openLen == 0 || len(trimmed) != openLen {
 		return nil
 	}
-	if !fc.heal && !fc.hasCloserLine(src, seg.Stop, quoteDepthOnLine(src, seg.Start), closer) {
+	if !fc.heal && !fc.hasCloserLine(parent, src, seg.Stop, closer) {
 		return nil
 	}
 	n := newDisplayMathNode(start, seg.Stop, closer)
@@ -188,35 +190,62 @@ func tryMultilineDisplayMath(src []byte, seg text.Segment, pos int, fc *fragment
 	return n
 }
 
-func quoteDepthOnLine(src []byte, pos int) int {
-	lineStart := bytes.LastIndexByte(src[:pos], '\n') + 1
-	return bytes.Count(src[lineStart:pos], []byte{'>'})
-}
-
-func (pc *fragmentContext) hasCloserLine(src []byte, from, quotes int, closer string) bool {
-	if pc.missingCloser[closer] && quotes == 0 {
+func (pc *fragmentContext) hasCloserLine(parent ast.Node, src []byte, from int, closer string) bool {
+	docRoot := parent.Kind() == ast.KindDocument
+	if docRoot && pc.missingCloser[closer] {
 		return false
 	}
 	target := []byte(closer)
 	for pos := from; pos < len(src); {
 		end := lineEndAt(src, pos)
-		if matchesCloserLine(src[pos:end], quotes, target) {
+		matched, ended := stepContainerCloser(parent, src[pos:end], pos, target)
+		if matched {
 			return true
+		}
+		if ended {
+			return false
 		}
 		pos = end
 	}
-	pc.rememberMissingCloser(quotes, closer)
+	pc.rememberMissingCloser(docRoot, closer)
 	return false
 }
 
-func (pc *fragmentContext) rememberMissingCloser(quotes int, closer string) {
-	if quotes != 0 {
+func (pc *fragmentContext) rememberMissingCloser(docRoot bool, closer string) {
+	if !docRoot {
 		return
 	}
 	if pc.missingCloser == nil {
 		pc.missingCloser = make(map[string]bool)
 	}
 	pc.missingCloser[closer] = true
+}
+
+func stepContainerCloser(parent ast.Node, line []byte, lineStart int, target []byte) (bool, bool) {
+	r := text.NewReader(line, text.IdentityDecoder)
+	if !consumePrefix(parent, r, lineStart) {
+		return false, !blankAfterQuotes(parent, line)
+	}
+	rest, _ := r.PeekLine()
+	width, pos := util.IndentWidth(rest, r.LineOffset())
+	return width <= 3 && bytes.Equal(bytes.TrimRight(rest[pos:], " \t\n"), target), false
+}
+
+func blankAfterQuotes(parent ast.Node, line []byte) bool {
+	quotes := 0
+	for p := parent; p != nil; p = p.Parent() {
+		if p.Kind() == ast.KindBlockquote {
+			quotes++
+		}
+	}
+	for range quotes {
+		width, pos := util.IndentWidth(line, 0)
+		if width > 3 || pos >= len(line) || line[pos] != '>' {
+			return false
+		}
+		line = line[pos+1:]
+	}
+	return len(bytes.Trim(line, " \t\n")) == 0
 }
 
 func (pc *fragmentContext) blockCode(parent ast.Node, src []byte) [][2]int {
@@ -255,18 +284,6 @@ func (pc *fragmentContext) markInvalidDollar(pos int) {
 
 func (pc *fragmentContext) isInvalidDollar(pos int) bool {
 	return pc.invalidDollars[pos]
-}
-
-func matchesCloserLine(line []byte, quotes int, target []byte) bool {
-	for range quotes {
-		line = bytes.TrimLeft(line, " \t")
-		if len(line) == 0 || line[0] != '>' {
-			return false
-		}
-		line = line[1:]
-	}
-	width, pos := util.IndentWidth(line, 0)
-	return width <= 3 && bytes.Equal(bytes.TrimRight(line[pos:], " \t\n"), target)
 }
 
 func finalizeDisplayMath(src []byte, doc ast.Node, heal bool) {
@@ -332,6 +349,9 @@ func revertDisplayMathToParagraph(src []byte, dm *displayMathNode) {
 	para := ast.NewParagraph()
 	para.SetPos(dm.spanStart)
 	all := append([]text.Segment{dm.openLine}, dm.segments...)
+	if dm.closed && dm.closeLine.Stop > 0 {
+		all = append(all, dm.closeLine)
+	}
 	para.SetSource(all)
 	for i, seg := range all {
 		stop := len(bytes.TrimRight(src[seg.Start:seg.Stop], "\n")) + seg.Start

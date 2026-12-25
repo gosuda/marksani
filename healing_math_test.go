@@ -102,6 +102,39 @@ func TestDisplayMathBacktickGuards(t *testing.T) {
 	}
 }
 
+func TestDisplayMathInContainers(t *testing.T) {
+	for _, src := range []string{
+		"10. $$\n    a + b\n    $$\n",
+		"- $$\n\n  a + b\n  $$\n",
+		"> - $$\n>\n>   a + b\n>   $$\n",
+	} {
+		if !strings.Contains(marksani.Render([]byte(src)), `<div class="math-display">`) {
+			t.Fatalf("expected display math in container for %q", src)
+		}
+		checkFragmentDelivery(t, src)
+	}
+}
+
+func TestDisplayMathRejectsOuterCloserAndKeepsEmptyBytes(t *testing.T) {
+	for _, src := range []string{
+		"- $$\n  a + b\n$$\n",
+		"> $$\n\n$$\n",
+		"$$\n$$\n",
+		"$$\n   \n$$\n",
+		"> $$\n> $$\n",
+	} {
+		if strings.Contains(marksani.Render([]byte(src)), "math-display") {
+			t.Fatalf("unexpected display math for %q", src)
+		}
+		checkDocumentRanges(t, src, marksani.Blocks([]byte(src)))
+		checkFragmentDelivery(t, src)
+	}
+	empty := marksani.Blocks([]byte("$$\n$$\n"))
+	if len(empty) != 1 || empty[0].Span != (marksani.Span{End: 6}) || projectedText(empty[0]) != "$$\n$$" {
+		t.Fatalf("empty closed display math lost closing line: %+v", empty)
+	}
+}
+
 func TestMathBlockLinearizesThroughTermAdapter(t *testing.T) {
 	const src = "Result: $\\frac{x+1}{2}$ and\n\n$$\n\\sqrt{a^2 + b^2}\n$$\n"
 	blocks := marksani.Blocks([]byte(src))
@@ -140,4 +173,14 @@ func TestTableCodeSpanPipesPreserveOriginalSpans(t *testing.T) {
 	if !strings.Contains(html, `<td style="text-align:left"><code>a|b</code></td>`) {
 		t.Fatalf("unexpected table HTML: %s", html)
 	}
+}
+
+func TestTableCodeSpanBackslashBeforePipe(t *testing.T) {
+	const src = "| Op | Meaning |\n| --- | --- |\n| `a\\\\|b` | literal backslashes |\n"
+	blocks := projectedBlocks(t, src, marksani.Table)
+	cell := blocks[0].Children[1].Children[0]
+	if len(cell.Runs) != 1 || cell.Runs[0].Kind != marksani.InlineCode || cell.Runs[0].Text != `a\\|b` {
+		t.Fatalf("even backslashes before pipe split code span: %+v", cell)
+	}
+	checkFragmentDelivery(t, src)
 }
