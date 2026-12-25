@@ -783,7 +783,8 @@ func maybeConvertTentativeSetext(src []byte, h *ast.Heading) {
 	if len(lines) == 0 {
 		return
 	}
-	underline := bytes.TrimLeft(src[lines[len(lines)-1].Stop:], " \t>")
+	underlineStart := lineEndAt(src, lines[len(lines)-1].Start)
+	underline := bytes.TrimLeft(src[underlineStart:], " \t>")
 	underline = bytes.TrimRight(underline, " \t")
 	if string(underline) != "-" && string(underline) != "--" {
 		return

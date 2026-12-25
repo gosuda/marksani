@@ -82,12 +82,10 @@ func (displayMathBlockParser) Open(_ ast.Node, reader text.Reader, pc parser.Con
 	}
 	src := reader.Source()
 	if single := trySingleLineDisplayMath(src, seg, pos); single != nil {
-		reader.Advance(len(line))
 		return single, parser.NoChildren
 	}
 	fc := pc.(*fragmentContext)
 	if multi := tryMultilineDisplayMath(src, seg, pos, fc); multi != nil {
-		reader.Advance(len(line))
 		return multi, parser.NoChildren
 	}
 	return nil, parser.NoChildren
@@ -101,14 +99,14 @@ func (displayMathBlockParser) Continue(node ast.Node, reader text.Reader, _ pars
 	line, seg := reader.PeekLine()
 	width, pos := util.IndentWidth(line, reader.LineOffset())
 	if width <= 3 && bytes.Equal(bytes.TrimRight(line[pos:], " \t\n"), []byte(n.closer)) {
-		reader.Advance(len(line))
 		n.closed = true
 		n.spanEnd = seg.Stop
-		return parser.Continue | parser.NoChildren
+		reader.AdvanceToEOL()
+		return parser.Close
 	}
 	n.segments = append(n.segments, seg)
 	n.spanEnd = seg.Stop
-	reader.Advance(len(line))
+	reader.AdvanceToEOL()
 	return parser.Continue | parser.NoChildren
 }
 

@@ -21,6 +21,7 @@ type tableCodeParser struct {
 }
 
 func (p tableCodeParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
+	savedLine, savedSeg := block.Position()
 	node := p.InlineParser.Parse(parent, block, pc)
 	if code, ok := node.(*ast.CodeSpan); ok {
 		if parent.Kind() == extast.KindTableCell {
@@ -28,7 +29,13 @@ func (p tableCodeParser) Parse(parent ast.Node, block text.Reader, pc parser.Con
 		}
 		return node
 	}
-	return healFrontierCodeSpan(parent, block, pc)
+	endLine, endSeg := block.Position()
+	block.SetPosition(savedLine, savedSeg)
+	if healed := healFrontierCodeSpan(parent, block, pc); healed != nil {
+		return healed
+	}
+	block.SetPosition(endLine, endSeg)
+	return node
 }
 
 type inlineBuilder struct {
