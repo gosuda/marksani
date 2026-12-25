@@ -192,8 +192,8 @@ func quoteDepthOnLine(src []byte, pos int) int {
 	return bytes.Count(src[lineStart:pos], []byte{'>'})
 }
 
-func (fc *fragmentContext) hasCloserLine(src []byte, from, quotes int, closer string) bool {
-	if fc.missingCloser[closer] && quotes == 0 {
+func (pc *fragmentContext) hasCloserLine(src []byte, from, quotes int, closer string) bool {
+	if pc.missingCloser[closer] && quotes == 0 {
 		return false
 	}
 	target := []byte(closer)
@@ -204,18 +204,18 @@ func (fc *fragmentContext) hasCloserLine(src []byte, from, quotes int, closer st
 		}
 		pos = end
 	}
-	fc.rememberMissingCloser(quotes, closer)
+	pc.rememberMissingCloser(quotes, closer)
 	return false
 }
 
-func (fc *fragmentContext) rememberMissingCloser(quotes int, closer string) {
+func (pc *fragmentContext) rememberMissingCloser(quotes int, closer string) {
 	if quotes != 0 {
 		return
 	}
-	if fc.missingCloser == nil {
-		fc.missingCloser = make(map[string]bool)
+	if pc.missingCloser == nil {
+		pc.missingCloser = make(map[string]bool)
 	}
-	fc.missingCloser[closer] = true
+	pc.missingCloser[closer] = true
 }
 
 func matchesCloserLine(line []byte, quotes int, target []byte) bool {

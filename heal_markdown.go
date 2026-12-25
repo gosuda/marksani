@@ -537,16 +537,16 @@ func (s delimScan) resolveFlanking(parent ast.Node, fc *fragmentContext) (bool, 
 	return open, closeRun
 }
 
-func (fc *fragmentContext) countDelimRun(parent ast.Node) {
-	if fc.delimRuns == nil {
-		fc.delimRuns = make(map[ast.Node]int)
+func (pc *fragmentContext) countDelimRun(parent ast.Node) {
+	if pc.delimRuns == nil {
+		pc.delimRuns = make(map[ast.Node]int)
 	}
-	fc.delimRuns[parent]++
+	pc.delimRuns[parent]++
 }
 
-func (fc *fragmentContext) openFloor() int {
-	if fc.activePending != nil {
-		return fc.activePending.startPos + 1
+func (pc *fragmentContext) openFloor() int {
+	if pc.activePending != nil {
+		return pc.activePending.startPos + 1
 	}
 	return 0
 }

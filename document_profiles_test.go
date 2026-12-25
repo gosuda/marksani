@@ -196,25 +196,28 @@ func referenceLabel(nodes []corpus.Node, i int) string {
 	return label
 }
 
-func (m *meaning) container(n corpus.Node) {
-	kind := n.Kind
-	value := ""
-	switch kind {
+func containerAttr(n corpus.Node) (string, string) {
+	switch n.Kind {
 	case "header", "cell":
-		kind = "cell"
 		if n.Align != nil {
-			value = *n.Align
+			return "cell", *n.Align
 		}
+		return "cell", ""
 	case "ordered_list":
-		value = "1"
 		if n.Start != nil {
-			value = *n.Start
+			return n.Kind, *n.Start
 		}
+		return n.Kind, "1"
 	case "code_block":
 		if n.Info != nil {
-			value = *n.Info
+			return n.Kind, *n.Info
 		}
 	}
+	return n.Kind, ""
+}
+
+func (m *meaning) container(n corpus.Node) {
+	kind, value := containerAttr(n)
 	m.emit(kind, value, 0, false)
 	if (n.Kind == "code_block" || n.Kind == "display_math") && *n.Text != "" {
 		m.emit("text", *n.Text, 0, false)
