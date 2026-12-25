@@ -273,7 +273,7 @@ func collectFrontierCodeBody(parent ast.Node, src []byte, start, openLen int) (i
 
 func normalizeCodeSpanValue(s string) string {
 	s = strings.ReplaceAll(s, "\n", " ")
-	if len(s >= " ") && len(s) >= 2 && s[0] == ' ' && s[len(s)-1] == ' ' && strings.Trim(s, " ") != "" {
+	if len(s) >= 2 && s[0] == ' ' && s[len(s)-1] == ' ' && strings.Trim(s, " ") != "" {
 		return s[1 : len(s)-1]
 	}
 	return s
