@@ -179,10 +179,7 @@ func tryMultilineDisplayMath(parent ast.Node, src []byte, seg text.Segment, pos 
 	start := seg.Start + pos
 	trimmed := bytes.TrimRight(src[start:seg.Stop], " \t\n")
 	openLen, closer := singleLineMathPair(trimmed)
-	if openLen == 0 || len(trimmed) != openLen {
-		return nil
-	}
-	if !fc.heal && !fc.hasCloserLine(parent, src, seg.Stop, closer) {
+	if openLen == 0 || len(trimmed) != openLen || !fc.canOpenMultilineMath(parent, src, seg.Stop, closer) {
 		return nil
 	}
 	n := newDisplayMathNode(start, seg.Stop, closer)
@@ -190,10 +187,10 @@ func tryMultilineDisplayMath(parent ast.Node, src []byte, seg text.Segment, pos 
 	return n
 }
 
-func (pc *fragmentContext) hasCloserLine(parent ast.Node, src []byte, from int, closer string) bool {
+func (pc *fragmentContext) canOpenMultilineMath(parent ast.Node, src []byte, from int, closer string) bool {
 	docRoot := parent.Kind() == ast.KindDocument
 	if docRoot && pc.missingCloser[closer] {
-		return false
+		return pc.heal && pc.frontier > 0
 	}
 	target := []byte(closer)
 	for pos := from; pos < len(src); {
@@ -208,7 +205,7 @@ func (pc *fragmentContext) hasCloserLine(parent ast.Node, src []byte, from int, 
 		pos = end
 	}
 	pc.rememberMissingCloser(docRoot, closer)
-	return false
+	return pc.heal && pc.frontier > 0
 }
 
 func (pc *fragmentContext) rememberMissingCloser(docRoot bool, closer string) {
@@ -368,7 +365,7 @@ func revertDisplayMathToParagraph(src []byte, dm *displayMathNode) {
 	para.SetSource(all)
 	for i, seg := range all {
 		stop := len(bytes.TrimRight(src[seg.Start:seg.Stop], "\n")) + seg.Start
-		leaf := ast.NewText(text.NewSingleLineValueFromIndex(text.NewIndex(seg.Start, stop), text.IdentityDecoder))
+		leaf := ast.NewText(text.NewSingleLineValueFromIndex(text.NewIndex(seg.Start, stop), text.NewDecoder()))
 		leaf.SetSoftLineBreak(i+1 < len(all))
 		para.AppendChild(leaf)
 	}
@@ -695,7 +692,7 @@ func revertMathInLinks(doc ast.Node) {
 		return ast.WalkContinue, nil
 	})
 	for _, im := range revert {
-		raw := ast.NewText(text.NewSingleLineValueFromIndex(text.NewIndex(im.rawStart, im.rawStop), text.IdentityDecoder))
+		raw := ast.NewText(text.NewSingleLineValueFromIndex(text.NewIndex(im.rawStart, im.rawStop), text.NewDecoder()))
 		im.Parent().ReplaceChild(im, raw)
 	}
 }
@@ -728,6 +725,7 @@ func renderDisplayMathHTML(w io.Writer, src []byte, node ast.Node, entering bool
 	dm := node.(*displayMathNode)
 	var body strings.Builder
 	for _, seg := range dm.segments {
+		seg.ForceNewline = false
 		body.WriteString(displayText(seg.Str(src)))
 	}
 	_, err := io.WriteString(w, `<div class="math-display">`+html.EscapeString(body.String())+"</div>\n")

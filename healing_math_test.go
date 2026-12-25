@@ -209,3 +209,49 @@ func TestNestedMathFenceBoundariesAndEmptySegments(t *testing.T) {
 		t.Fatalf("partial closing dollar line kept trailing newline: %+v", partialLine)
 	}
 }
+
+func TestFencedMathHTMLAndExitedContainerParity(t *testing.T) {
+	for _, lang := range []string{"math", "latex", "tex", "katex"} {
+		src := "```" + lang + "\ny=z\n```"
+		const want = "<div class=\"math-display\">y=z</div>\n"
+		if marksani.Render([]byte(src)) != want || marksani.Preview([]byte(src)) != want {
+			t.Fatalf("%s fence HTML mismatch: render=%q preview=%q", lang, marksani.Render([]byte(src)), marksani.Preview([]byte(src)))
+		}
+	}
+	const exited = "- $$\n  **bold** &amp;\nOuter\n"
+	if marksani.Preview([]byte(exited)) != marksani.Render([]byte(exited)) {
+		t.Fatalf("exited unclosed math preview=%q != render=%q", marksani.Preview([]byte(exited)), marksani.Render([]byte(exited)))
+	}
+	checkFragmentDelivery(t, exited)
+}
+
+func TestEntityEscapeAndComparisonPreviewParity(t *testing.T) {
+	for _, tc := range []struct {
+		src, wantHTML, wantText string
+	}{
+		{"[cost $x&amp;y$](https://example.org)", "<p><a href=\"https://example.org\">cost $x&amp;y$</a></p>\n", "cost $x&y$"},
+		{"[cost $x\\$y$](https://example.org)", "<p><a href=\"https://example.org\">cost $x$y$</a></p>\n", "cost $x$y$"},
+		{"![cost $x&amp;y$](https://example.org)", "<p><img src=\"https://example.org\" alt=\"cost $x&amp;y$\"></p>\n", "cost $x&y$"},
+	} {
+		if got := marksani.Render([]byte(tc.src)); got != tc.wantHTML {
+			t.Fatalf("Render(%q) = %q, want %q", tc.src, got, tc.wantHTML)
+		}
+		if got := projectedText(marksani.Blocks([]byte(tc.src))[0]); got != tc.wantText {
+			t.Fatalf("Blocks(%q) text = %q, want %q", tc.src, got, tc.wantText)
+		}
+		checkFragmentDelivery(t, tc.src)
+	}
+	for _, tc := range []struct {
+		src, wantPreviewHTML string
+	}{
+		{"- > 42 &amp; 50", "<ul>\n<li>&gt; 42 &amp; 50</li>\n</ul>\n"},
+		{"- > 42 \\* 2", "<ul>\n<li>&gt; 42 * 2</li>\n</ul>\n"},
+		{"- > 42 **km", "<ul>\n<li>&gt; 42 <strong>km</strong></li>\n</ul>\n"},
+	} {
+		if got := marksani.Preview([]byte(tc.src)); got != tc.wantPreviewHTML {
+			t.Fatalf("Preview(%q) = %q, want %q", tc.src, got, tc.wantPreviewHTML)
+		}
+		checkDocumentRanges(t, tc.src, marksani.PreviewBlocks([]byte(tc.src)))
+		checkFragmentDelivery(t, tc.src)
+	}
+}
