@@ -26,9 +26,10 @@ type bracketOpen struct {
 }
 
 type inlineRangeScan struct {
-	code      [][2]int
-	links     [][2]int
-	linkTails [][2]int
+	code         [][2]int
+	links        [][2]int
+	linksByStart [][2]int
+	linkTails    [][2]int
 }
 
 const (
@@ -74,6 +75,9 @@ func matchedBacktickRanges(line []byte, offset int) [][2]int {
 }
 
 func scanCodeRanges(line []byte, offset int, tableRow bool, fc *fragmentContext) [][2]int {
+	if bytes.IndexByte(line, '`') < 0 {
+		return nil
+	}
 	return scanInlineRanges(line, nil, offset, tableRow, fc).code
 }
 
@@ -85,7 +89,23 @@ func scanInlineRanges(line []byte, offsets []int, offset int, tableRow bool, fc 
 	for pos := 0; pos < len(line); {
 		pos = s.step(pos)
 	}
-	return inlineRangeScan{code: s.matched, links: s.links, linkTails: s.linkTails}
+	return inlineRangeScan{
+		code:         s.matched,
+		links:        s.links,
+		linksByStart: orderSpansByStart(s.links),
+		linkTails:    s.linkTails,
+	}
+}
+
+func orderSpansByStart(spans [][2]int) [][2]int {
+	for i := 1; i < len(spans); i++ {
+		if spans[i][0] < spans[i-1][0] {
+			sorted := slices.Clone(spans)
+			slices.SortFunc(sorted, func(a, b [2]int) int { return a[0] - b[0] })
+			return sorted
+		}
+	}
+	return spans
 }
 
 func (s *codeScanner) srcSpan(start, end int) [2]int {
@@ -521,25 +541,19 @@ func findNextBacktickRun(line []byte, from, width int) int {
 }
 
 func insideCodeRange(ranges [][2]int, pos int) (int, bool) {
-	for _, r := range ranges {
-		if pos < r[0] {
-			return 0, false
-		}
-		if pos < r[1] {
-			return r[1], true
-		}
+	idx := firstSpanEndAfter(ranges, pos)
+	if idx < len(ranges) && pos >= ranges[idx][0] {
+		return ranges[idx][1], true
 	}
 	return 0, false
 }
 
 func lastCodeEndBefore(ranges [][2]int, minIdx, pos int) int {
-	bound := minIdx
-	for _, r := range ranges {
-		if r[1] <= pos && r[1] > bound {
-			bound = r[1]
-		}
+	idx := firstSpanEndAfter(ranges, pos)
+	if idx > 0 && ranges[idx-1][1] > minIdx {
+		return ranges[idx-1][1]
 	}
-	return bound
+	return minIdx
 }
 
 func isStructuralPipe(src []byte, minIdx, pos int, code [][2]int) bool {

@@ -161,6 +161,7 @@ type fragmentContext struct {
 	missingCloser     map[string]bool
 	inlineRanges      map[ast.Node]inlineRangeScan
 	invalidDollars    map[int]bool
+	lookaheadMath     map[int]uint8
 }
 
 func newFragmentContext(src []byte, heal bool) *fragmentContext {

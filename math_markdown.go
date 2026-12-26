@@ -318,13 +318,51 @@ func contiguousSegments(lines []text.Segment) bool {
 }
 
 func codeWindowFrom(code [][2]int, base, lineLen int) (int, bool) {
-	stop := base + lineLen
-	for _, r := range code {
-		if r[1] > base {
-			return max(0, min(r[0], stop)-base), true
-		}
+	idx := firstSpanEndAfter(code, base)
+	if idx < len(code) {
+		return max(0, min(code[idx][0], base+lineLen)-base), true
 	}
 	return lineLen, false
+}
+
+func firstSpanStartAfter(spans [][2]int, pos int) int {
+	idx, _ := slices.BinarySearchFunc(spans, pos, func(r [2]int, target int) int {
+		if r[0] <= target {
+			return -1
+		}
+		return 1
+	})
+	return idx
+}
+
+func firstSpanEndAfter(spans [][2]int, pos int) int {
+	idx, _ := slices.BinarySearchFunc(spans, pos, func(r [2]int, target int) int {
+		if r[1] <= target {
+			return -1
+		}
+		return 1
+	})
+	return idx
+}
+
+type spanCursor struct {
+	spans [][2]int
+	base  int
+	idx   int
+}
+
+func newFollowingSpanCursor(spans [][2]int, base int) spanCursor {
+	return spanCursor{spans: spans, base: base, idx: firstSpanEndAfter(spans, base)}
+}
+
+func (c *spanCursor) skipEndAt(pos int) (int, bool) {
+	for c.idx < len(c.spans) && c.spans[c.idx][1] <= pos {
+		c.idx++
+	}
+	if c.idx < len(c.spans) && c.spans[c.idx][0] > c.base && pos >= c.spans[c.idx][0] {
+		return c.spans[c.idx][1], true
+	}
+	return 0, false
 }
 
 func (pc *fragmentContext) markInvalidDollar(pos int) {
@@ -336,6 +374,22 @@ func (pc *fragmentContext) markInvalidDollar(pos int) {
 
 func (pc *fragmentContext) isInvalidDollar(pos int) bool {
 	return pc.invalidDollars[pos]
+}
+
+func (pc *fragmentContext) cachedLookaheadMath(pos int) (bool, bool) {
+	v := pc.lookaheadMath[pos]
+	return v == 2, v != 0
+}
+
+func (pc *fragmentContext) setLookaheadMath(pos int, ok bool) {
+	if pc.lookaheadMath == nil {
+		pc.lookaheadMath = make(map[int]uint8)
+	}
+	if ok {
+		pc.lookaheadMath[pos] = 2
+		return
+	}
+	pc.lookaheadMath[pos] = 1
 }
 
 func finalizeDisplayMath(src []byte, doc ast.Node, pc *fragmentContext) {
@@ -902,31 +956,22 @@ func validClosedInlineBody(content []byte, closeIdx int, body []byte) bool {
 
 func (s inlineMathScan) nextCloser(window []byte) int {
 	base := s.seg.Start
-	tails := linkTailCursor(s.ranges.linkTails)
+	tails := newFollowingSpanCursor(s.ranges.linkTails, base)
 	for i := 1; i < len(window); i++ {
-		switch window[i] {
-		case '\\':
+		if window[i] == '\\' {
 			i++
-		case '$':
-			if !tails.contains(base, base+i) {
-				return i
-			}
+			continue
 		}
+		if window[i] != '$' {
+			continue
+		}
+		endPos, blocked := tails.skipEndAt(base + i)
+		if !blocked {
+			return i
+		}
+		i = max(i, endPos-base-1)
 	}
 	return -1
-}
-
-type linkTailCursor [][2]int
-
-func (c *linkTailCursor) contains(base, pos int) bool {
-	for len(*c) > 0 {
-		span := (*c)[0]
-		if span[0] > base && pos < span[1] {
-			return pos >= span[0]
-		}
-		*c = (*c)[1:]
-	}
-	return false
 }
 
 func isAttachedLinkStart(src []byte, pos int) bool {
@@ -960,8 +1005,9 @@ func isMathCloseRune(r rune) bool {
 }
 
 func (s inlineMathScan) crossedProseLinkTail(base, stop int) bool {
-	for _, r := range s.ranges.linkTails {
-		if r[0] > base && r[1] <= stop && s.isProseTailSpan(r) {
+	tails := s.ranges.linkTails
+	for i := firstSpanStartAfter(tails, base); i < len(tails) && tails[i][0] < stop; i++ {
+		if tails[i][1] <= stop && s.isProseTailSpan(tails[i]) {
 			return true
 		}
 	}
@@ -973,16 +1019,13 @@ func (s inlineMathScan) isProseTailSpan(tail [2]int) bool {
 	if isProseLinkTail(raw) {
 		return true
 	}
-	return !s.isAttachedLinkEnd(tail[1]) && hasBareFilenameTail(raw)
+	return hasBareFilenameTail(raw) && !s.isAttachedLinkEnd(tail[1])
 }
 
 func (s inlineMathScan) isAttachedLinkEnd(end int) bool {
-	for _, l := range s.ranges.links {
-		if l[1] == end {
-			return isAttachedLinkStart(s.src, l[0])
-		}
-	}
-	return false
+	links := s.ranges.links
+	idx := firstSpanEndAfter(links, end-1)
+	return idx < len(links) && links[idx][1] == end && isAttachedLinkStart(s.src, links[idx][0])
 }
 
 func (s inlineMathScan) crossedRejectedLink(base, stop int, spec bridgeSpec) bool {
@@ -1014,37 +1057,47 @@ func (s inlineMathScan) hasOpenProseLink(base int) bool {
 	return s.crossedPrefixedLink(base, stop, shellBridge, true)
 }
 
-type formulaBoundary struct {
-	stop    int
-	closed  bool
-	checked bool
-	next    bool
-}
-
 func (s inlineMathScan) crossedPrefixedLink(base, stop int, spec bridgeSpec, allowPunctOnly bool) bool {
-	boundary := formulaBoundary{stop: stop}
-	for _, r := range s.ranges.links {
-		if r[0] <= base || r[1] > stop {
-			continue
-		}
-		if s.matchesPrefixedLink(r, &boundary, s.src[base+1:r[0]], spec, allowPunctOnly) {
+	limit := prefixedLinkScanLimit(s.src, base, stop, spec)
+	if limit <= base+1 {
+		return false
+	}
+	links := s.ranges.linksByStart
+	for i := firstSpanStartAfter(links, base); i < len(links) && links[i][0] <= limit; i++ {
+		r := links[i]
+		if r[1] <= stop && s.matchesPrefixedLink(r, stop, s.src[base+1:r[0]], spec, allowPunctOnly) {
 			return true
 		}
 	}
 	return false
 }
 
-func (s inlineMathScan) matchesPrefixedLink(r [2]int, boundary *formulaBoundary, prefix []byte, spec bridgeSpec, allowPunctOnly bool) bool {
+func prefixedLinkScanLimit(src []byte, base, stop int, spec bridgeSpec) int {
+	if base+1 >= stop {
+		return base
+	}
+	body := src[base+1 : stop]
+	n := spec.leadFn(body)
+	if n == 0 || n >= len(body) {
+		return base
+	}
+	if bad := bytes.IndexAny(body[n:], "\\^_=+*<>`"); bad >= 0 {
+		return base + 1 + n + bad
+	}
+	return stop - 1
+}
+
+func (s inlineMathScan) matchesPrefixedLink(r [2]int, stop int, prefix []byte, spec bridgeSpec, allowPunctOnly bool) bool {
 	attached := isAttachedLinkStart(s.src, r[0])
 	if !hasPrefixedLinkLead(prefix, spec, attached) {
 		return false
 	}
 	linkSpec := spec
-	linkSpec.proseLink = s.isProseStyledLink(r, boundary)
+	linkSpec.proseLink = s.isProseStyledLink(r, stop)
 	if attached && !canAttachCJKLink(prefix, linkSpec) {
 		return false
 	}
-	open := !attached && (allowPunctOnly || endsAtFormulaIntro(s.src[r[1]:boundary.stop]))
+	open := !attached && (allowPunctOnly || endsAtFormulaIntro(s.src[r[1]:stop]))
 	return hasTokenProseBridge(prefix, linkSpec, open)
 }
 
@@ -1056,16 +1109,14 @@ func hasPrefixedLinkLead(prefix []byte, spec bridgeSpec, attached bool) bool {
 	return n > 0 && n < len(prefix)
 }
 
-func (s inlineMathScan) isProseStyledLink(link [2]int, boundary *formulaBoundary) bool {
+func (s inlineMathScan) isProseStyledLink(link [2]int, stop int) bool {
 	if !s.hasProseLinkShape(link) {
 		return false
 	}
-	if !boundary.checked {
-		boundary.closed = boundary.stop < len(s.src) && s.src[boundary.stop] == '$'
-		boundary.next = boundary.closed && s.startsSeparateClosedFormula(boundary.stop)
-		boundary.checked = true
-	}
-	return validProseLinkAfter(s.src[link[1]:boundary.stop], boundary.closed, boundary.next)
+	after := s.src[link[1]:stop]
+	hasCloser := stop < len(s.src) && s.src[stop] == '$'
+	nextFormula := hasCloser && s.startsSeparateClosedFormula(stop)
+	return validProseLinkAfter(after, hasCloser, nextFormula)
 }
 
 func (s inlineMathScan) hasProseLinkShape(link [2]int) bool {
@@ -1087,6 +1138,15 @@ func (s inlineMathScan) startsSeparateClosedFormula(stop int) bool {
 	if s.fc.isInvalidDollar(stop) {
 		return false
 	}
+	if cached, ok := s.fc.cachedLookaheadMath(stop); ok {
+		return cached
+	}
+	ok := s.computeSeparateClosedFormula(stop)
+	s.fc.setLookaheadMath(stop, ok)
+	return ok
+}
+
+func (s inlineMathScan) computeSeparateClosedFormula(stop int) bool {
 	rel := stop - s.seg.Start
 	end := min(len(s.content), s.scanLen)
 	if rel < 0 || rel >= end {
@@ -1119,28 +1179,55 @@ func validLookaheadOpen(tail []byte, before rune) (rune, bool) {
 		return 0, false
 	}
 	first, ok := eligibleDollarFirst(tail, before)
-	if !ok || isFormulaSepStart(first, tail[1:]) {
+	if !ok || !canStartLookaheadFormula(first, tail[1:]) {
 		return 0, false
 	}
 	return first, true
 }
 
-func isFormulaSepStart(first rune, body []byte) bool {
-	if first == '.' {
-		return len(body) < 2 || !isASCIIDigit(body[1])
+func canStartLookaheadFormula(first rune, body []byte) bool {
+	if unicode.IsLetter(first) || unicode.IsNumber(first) {
+		return true
 	}
-	return strings.ContainsRune(")]},;:?!、，。；：？！）】》」』”’", first)
+	if first >= 0x80 {
+		return unicode.Is(unicode.Sm, first)
+	}
+	return canStartASCIIFormula(first, body)
+}
+
+func canStartASCIIFormula(first rune, body []byte) bool {
+	if strings.ContainsRune(`\+`, first) {
+		return true
+	}
+	switch first {
+	case '-':
+		return len(body) < 2 || body[1] != '-'
+	case '.':
+		return len(body) >= 2 && isASCIIDigit(body[1])
+	case '[':
+		return canStartBracketFormula(body)
+	case '|':
+		return bytes.IndexByte(body[1:], '|') > 0
+	default:
+		return false
+	}
+}
+
+func canStartBracketFormula(body []byte) bool {
+	end := closedGroupStop(body, 0)
+	if end > 2 {
+		return !hasNonMathProseWord(body[1 : end-1])
+	}
+	return isRightOpenInterval(body)
 }
 
 func (s inlineMathScan) crossedLookaheadLink(base, stop int) bool {
 	if s.crossedProseLinkTail(base, stop) {
 		return true
 	}
-	for _, r := range s.ranges.links {
-		if r[0] <= base || r[0] >= stop {
-			continue
-		}
-		if s.blocksLookaheadLink(r, stop) {
+	links := s.ranges.linksByStart
+	for i := firstSpanStartAfter(links, base); i < len(links) && links[i][0] < stop; i++ {
+		if s.blocksLookaheadLink(links[i], stop) {
 			return true
 		}
 	}
@@ -1166,7 +1253,11 @@ func validLookaheadBody(first rune, body []byte) bool {
 	if unicode.IsDigit(first) {
 		return hasDigitMathOp(body) && !numericProseBoundary(body)
 	}
-	return !isShellVariable(body) && !hasShellFormulaIntroBridge(body)
+	return !isShellVariable(body) && !hasShellFormulaIntroBridge(body) && !hasUnescapedLookaheadIntro(body)
+}
+
+func hasUnescapedLookaheadIntro(body []byte) bool {
+	return bytes.IndexByte(body, '\\') < 0 && endsAtFormulaIntro(body)
 }
 
 func hasLetterOrDigit(body []byte) bool {
@@ -1181,16 +1272,21 @@ func hasLetterOrDigit(body []byte) bool {
 }
 
 func (s inlineMathScan) nextFormulaCloser(base int, tail []byte) int {
-	tails := linkTailCursor(s.ranges.linkTails)
 	limit := min(len(tail), maxInlineMathBytes+2)
+	tails := newFollowingSpanCursor(s.ranges.linkTails, base)
 	for i := 1; i < limit; i++ {
 		if n := stepLookaheadSkip(tail, i); n > 0 {
 			i += n
 			continue
 		}
-		if tail[i] == '$' && !tails.contains(base, base+i) {
+		if tail[i] != '$' {
+			continue
+		}
+		endPos, blocked := tails.skipEndAt(base + i)
+		if !blocked {
 			return i
 		}
+		i = max(i, endPos-base-1)
 	}
 	return -1
 }
@@ -1238,20 +1334,50 @@ func isMathGroupSuffix(after []byte, leadsToFormula bool) bool {
 }
 
 func consumeClosedGroups(data []byte, leadsToFormula bool) ([]byte, bool) {
-	if len(data) == 0 || (data[0] != '(' && data[0] != '[') {
-		return data, false
-	}
-	ends := indexClosedGroups(data)
 	allProse := true
 	consumed := false
 	pos := 0
-	for pos < len(data) && ends[pos] > 0 {
-		end := ends[pos]
+	for pos < len(data) && (data[pos] == '(' || data[pos] == '[') {
+		end := closedGroupStop(data, pos)
+		if end == 0 {
+			break
+		}
 		allProse = allProse && isProseAnnotationGroup(data[pos+1:end-1], leadsToFormula)
 		pos = skipHorizontalSpace(data, end)
 		consumed = true
 	}
 	return data[pos:], consumed && allProse
+}
+
+func closedGroupStop(data []byte, start int) int {
+	open := data[start]
+	closeByte := byte(')')
+	if open == '[' {
+		closeByte = ']'
+	}
+	depth := 1
+	for i := start + 1; i < len(data); i++ {
+		if data[i] == '\\' {
+			i++
+			continue
+		}
+		depth += groupByteDelta(data[i], open, closeByte)
+		if depth == 0 {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+func groupByteDelta(b, open, closeByte byte) int {
+	switch b {
+	case open:
+		return 1
+	case closeByte:
+		return -1
+	default:
+		return 0
+	}
 }
 
 func skipHorizontalSpace(data []byte, pos int) int {
@@ -1523,10 +1649,10 @@ func isSpacedDashByte(data []byte, i int) bool {
 }
 
 func (s inlineMathScan) linkTailEndingAt(end int) ([2]int, bool) {
-	for _, t := range s.ranges.linkTails {
-		if t[1] == end {
-			return t, true
-		}
+	tails := s.ranges.linkTails
+	idx := firstSpanEndAfter(tails, end-1)
+	if idx < len(tails) && tails[idx][1] == end {
+		return tails[idx], true
 	}
 	return [2]int{}, false
 }
