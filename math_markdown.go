@@ -769,15 +769,20 @@ func isAttachedLinkStart(src []byte, pos int) bool {
 		return false
 	}
 	r, _ := utf8.DecodeLastRune(src[:pos])
-	return isMathIdentLetter(r) || unicode.IsNumber(r) || isMathCloseRune(r)
-}
-
-func isMathIdentLetter(r rune) bool {
-	return unicode.IsLetter(r) && !isCJKRune(r)
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || isMathCloseRune(r)
 }
 
 func isCJKRune(r rune) bool {
 	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
+}
+
+func endsWithCJKWord(data []byte) bool {
+	r1, n1 := utf8.DecodeLastRune(data)
+	if !isCJKRune(r1) {
+		return false
+	}
+	r2, _ := utf8.DecodeLastRune(data[:len(data)-n1])
+	return isCJKRune(r2)
 }
 
 func isMathCloseRune(r rune) bool {
@@ -841,11 +846,17 @@ func (s inlineMathScan) hasOpenProseLink(base int) bool {
 
 func (s inlineMathScan) crossedPrefixedLink(base, stop int, leadFn func([]byte) int, allowPunctOnly bool) bool {
 	for _, r := range s.ranges.links {
-		if r[0] > base && r[1] <= stop && !isAttachedLinkStart(s.src, r[0]) {
-			open := allowPunctOnly || endsAtOpenGroup(s.src[r[1]:stop])
-			if hasTokenProseBridge(s.src[base+1:r[0]], leadFn, open) {
-				return true
-			}
+		if r[0] <= base || r[1] > stop {
+			continue
+		}
+		prefix := s.src[base+1 : r[0]]
+		attached := isAttachedLinkStart(s.src, r[0])
+		if attached && !endsWithCJKWord(prefix) {
+			continue
+		}
+		open := (allowPunctOnly || endsAtOpenGroup(s.src[r[1]:stop])) && !attached
+		if hasTokenProseBridge(prefix, leadFn, open) {
+			return true
 		}
 	}
 	return false
@@ -939,10 +950,8 @@ func isSlashInPath(rest []byte, i int) bool {
 	if len(tok) < 2 || tok[len(tok)-1] == '/' || !allBytes(tok, isFilenameByte) {
 		return false
 	}
-	if hasProseWord(rest[:start]) {
-		return true
-	}
-	return (tok[0] == '/' || hasRelativeDotPath(tok)) && hasProseWord(tok)
+	multiSegAbs := tok[0] == '/' && bytes.IndexByte(tok[1:], '/') > 0
+	return (multiSegAbs || hasRelativeDotPath(tok)) && hasProseWord(tok)
 }
 
 func hasLetterBefore(data []byte, i int) bool {
@@ -964,12 +973,18 @@ func hasLetterOrEndAfter(data []byte, i int) bool {
 func hasProseWord(rest []byte) bool {
 	letters := 0
 	nonUpper := false
+	cjk := 0
 	for len(rest) > 0 {
 		r, size := utf8.DecodeRune(rest)
 		rest = rest[size:]
 		if isCJKRune(r) {
-			return true
+			cjk++
+			if cjk >= 2 {
+				return true
+			}
+			continue
 		}
+		cjk = 0
 		if !unicode.IsLetter(r) {
 			letters = 0
 			nonUpper = false

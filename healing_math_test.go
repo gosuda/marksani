@@ -78,9 +78,14 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$dp[i](u.val)$", []string{"dp[i](u.val)"}},
 		{"$φ[i](u.val)$", []string{"φ[i](u.val)"}},
 		{"$α₁[i](u.val)$", []string{"α₁[i](u.val)"}},
+		{"$矩阵[i](u.val)$", []string{"矩阵[i](u.val)"}},
+		{"$AB 甲 [i](x)$", []string{"AB 甲 [i](x)"}},
+		{"$AB 甲[i](u.val)$", []string{"AB 甲[i](u.val)"}},
 		{"$2+f[x](y)$", []string{"2+f[x](y)"}},
 		{"$2 + f[x](y)$", []string{"2 + f[x](y)"}},
 		{"$2 f[x](y)^2$", []string{"2 f[x](y)^2"}},
+		{"$2 sin x/y [x](y)^2$", []string{"2 sin x/y [x](y)^2"}},
+		{"$2 /sin [x](y)^2$", []string{"2 /sin [x](y)^2"}},
 		{"$2! f[x](y)^2$", []string{"2! f[x](y)^2"}},
 		{"$2! [x](y)^2$", []string{"2! [x](y)^2"}},
 		{"$AB f[x](y)$", []string{"AB f[x](y)"}},
@@ -113,6 +118,7 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"Set $HOME: [guide](overview) ($\\alpha$).", []string{"\\alpha"}},
 		{"Set $PATH: see /usr/bin [guide](overview) ($\\alpha$).", []string{"\\alpha"}},
 		{"Set $PATH: /usr/bin [guide](overview) ($x$).", []string{"x"}},
+		{"Set $PATH: see ./bin [guide](overview) ($x$).", []string{"x"}},
 		{"参考 $HOME: 详见[指南](guide.md) ($x$)。", []string{"x"}},
 		{"参考 $HOME: 详见[指南](overview) ($x$)。", []string{"x"}},
 		{"参考 $HOME：详见[指南](overview)（$x$）。", []string{"x"}},
@@ -199,6 +205,7 @@ func checkExtensionlessAndRejectedCloserCases(t *testing.T) {
 		"Check $HOME! See [guide](overview)",
 		"Set $PATH: see /usr/bin [guide](overview).",
 		"Set $PATH: /usr/bin [guide](overview).",
+		"Set $PATH: see ./bin [guide](overview).",
 		"参考 $HOME: 详见[指南](overview)。",
 		"参考 $HOME：详见[指南](overview)。",
 		"Pay $5 via [guide](overview) + 1$.",
@@ -218,6 +225,7 @@ func checkExtensionlessAndRejectedCloserCases(t *testing.T) {
 	for _, src := range []string{
 		"Use $f[i](x)$per item",
 		"Use $φ[i](u.val)$per item",
+		"Use $矩阵[i](u.val)$per item",
 		"Use $2 + f[i](x)$per item",
 	} {
 		if strings.Contains(marksani.Preview([]byte(src)), "math-inline") || strings.Contains(marksani.Render([]byte(src)), "math-inline") {
@@ -392,7 +400,7 @@ func TestEntityEscapeAndComparisonPreviewParity(t *testing.T) {
 		src, wantHTML, wantText string
 	}{
 		{"[cost $x&amp;y$](https://example.org)", "<p><a href=\"https://example.org\">cost $x&amp;y$</a></p>\n", "cost $x&y$"},
-		{"[cost $x\\$y$](https://example.org)", "<p><a href=\"https://example.org\">cost $x$y$</a></p>\n", "cost $x&y$"},
+		{"[cost $x\\$y$](https://example.org)", "<p><a href=\"https://example.org\">cost $x$y$</a></p>\n", "cost $x$y$"},
 		{"![cost $x&amp;y$](https://example.org)", "<p><img src=\"https://example.org\" alt=\"cost $x&amp;y$\"></p>\n", "cost $x&y$"},
 	} {
 		if got := marksani.Render([]byte(tc.src)); got != tc.wantHTML {
