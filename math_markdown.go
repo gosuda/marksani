@@ -788,17 +788,25 @@ func (s inlineMathScan) finishClosedAlpha(closeIdx int) ast.Node {
 }
 
 func (s inlineMathScan) validClosedAlpha(closeIdx, stop int, body []byte) bool {
-	if !validClosedInlineBody(s.content, closeIdx, body) || isShellVariable(body) || hasShellFormulaIntroBridge(body) {
+	if !validClosedInlineBody(s.content, closeIdx, body) || isShellVariable(body) {
 		return false
 	}
-	return !hasShellTrailingCJKNote(body) || !s.startsSeparateClosedFormula(stop)
+	return !s.bridgesToFormula(body, stop)
+}
+
+func (s inlineMathScan) bridgesToFormula(body []byte, stop int) bool {
+	if hasShellFormulaIntroBridge(body) {
+		before, cjk := splitFormulaIntro(body)
+		return !cjk || shellBridge.leadFn(before) != len(before) || s.startsSeparateClosedFormula(stop)
+	}
+	return hasShellTrailingCJKNote(body) && s.startsSeparateClosedFormula(stop)
 }
 
 func (s inlineMathScan) maybeRejectAlphaCloser(base, stop int, body []byte) {
 	if len(body) > maxInlineMathBytes || s.crossedRejectedLink(base, stop, shellBridge) {
 		return
 	}
-	if hasShellFormulaIntroBridge(body) || hasShellTrailingCJKNote(body) {
+	if s.bridgesToFormula(body, stop) {
 		return
 	}
 	s.fc.markInvalidDollar(stop)
@@ -1160,11 +1168,12 @@ func (s inlineMathScan) computeSeparateClosedFormula(stop int) bool {
 }
 
 func (s inlineMathScan) hasClosedInlineFormulaAt(stop int, tail []byte, before rune) bool {
-	first, ok := validLookaheadOpen(tail, before)
+	window := tail[:min(len(tail), maxInlineMathBytes+2)]
+	first, ok := validLookaheadOpen(window, before)
 	if !ok {
 		return false
 	}
-	closeIdx := s.nextFormulaCloser(stop, tail)
+	closeIdx := s.nextFormulaCloser(stop, window)
 	if closeIdx < 2 || !validClosedInlineBody(tail, closeIdx, tail[1:closeIdx]) {
 		return false
 	}
@@ -1272,10 +1281,10 @@ func hasLetterOrDigit(body []byte) bool {
 }
 
 func (s inlineMathScan) nextFormulaCloser(base int, tail []byte) int {
-	limit := min(len(tail), maxInlineMathBytes+2)
+	scan := codeScanner{line: tail}
 	tails := newFollowingSpanCursor(s.ranges.linkTails, base)
-	for i := 1; i < limit; i++ {
-		if n := stepLookaheadSkip(tail, i); n > 0 {
+	for i := 1; i < len(tail); i++ {
+		if n := stepLookaheadSkip(&scan, i); n > 0 {
 			i += n
 			continue
 		}
@@ -1291,12 +1300,12 @@ func (s inlineMathScan) nextFormulaCloser(base int, tail []byte) int {
 	return -1
 }
 
-func stepLookaheadSkip(tail []byte, i int) int {
-	if tail[i] == '\\' {
+func stepLookaheadSkip(scan *codeScanner, i int) int {
+	if scan.line[i] == '\\' {
 		return 1
 	}
-	if tail[i] == '<' {
-		if n := closedAutolinkLen(tail[i:]); n > 0 {
+	if scan.line[i] == '<' {
+		if n := scan.closedAngleSpanLen(i, len(scan.line)); n > 0 {
 			return n - 1
 		}
 	}
