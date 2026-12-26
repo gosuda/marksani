@@ -75,24 +75,37 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"[guide][]($x$)\n\n[guide]: https://example.org", []string{"x"}},
 		{"[outer [ref]]($x$)\n\n[ref]: https://example.org", []string{"x"}},
 		{"$f[x](y)$", []string{"f[x](y)"}},
+		{"$dp[i](u.val)$", []string{"dp[i](u.val)"}},
 		{"$2+f[x](y)$", []string{"2+f[x](y)"}},
 		{"$2 + f[x](y)$", []string{"2 + f[x](y)"}},
+		{"$2 f[x](y)^2$", []string{"2 f[x](y)^2"}},
+		{"$2! f[x](y)^2$", []string{"2! f[x](y)^2"}},
+		{"$2! [x](y)^2$", []string{"2! [x](y)^2"}},
+		{"$AB f[x](y)$", []string{"AB f[x](y)"}},
+		{"$AB [x](y)$", []string{"AB [x](y)"}},
+		{"$AB/x f[x](y)$", []string{"AB/x f[x](y)"}},
+		{"$AB/x [z](y)$", []string{"AB/x [z](y)"}},
+		{"$AB, f[x](y)$", []string{"AB, f[x](y)"}},
+		{"$AB, [x](y)$", []string{"AB, [x](y)"}},
+		{"$AB: [x](y)$", []string{"AB: [x](y)"}},
+		{"$PATH: f[x](y)$", []string{"PATH: f[x](y)"}},
+		{"$FN! f[x](y)$", []string{"FN! f[x](y)"}},
 		{"$LHS = f[x](y)$", []string{"LHS = f[x](y)"}},
 		{"$LHS := f[x](y)$", []string{"LHS := f[x](y)"}},
 		{"$LHS:=f[x](y)$", []string{"LHS:=f[x](y)"}},
-		{"$2! fx^2$", []string{"2! fx^2"}},
-		{"$AB/x fx$", []string{"AB/x fx"}},
-		{"$2! f[x](y)^2$", []string{"2! f[x](y)^2"}},
-		{"$AB/x f[x](y)$", []string{"AB/x f[x](y)"}},
 		{"Set $PATH: see [guide](guide.md) ($x$).", []string{"x"}},
 		{"Set $PATH: see [guide](guide.md)($x$).", []string{"x"}},
 		{"Set $HOME/bin: see [guide](guide.md) ($x$).", []string{"x"}},
+		{"Set $HOME/bin: see [guide](guide.md)($x$).", []string{"x"}},
 		{"$\\sqrt[3]{8}$\n\n[3]: /notes", []string{"\\sqrt[3]{8}"}},
 		{"$a[i][j](x)$\n\n[j]: /notes", []string{"a[i][j](x)"}},
 		{"$f[x](y)$ and [guide](https://example.org \"Run `setup` from bash$\")", []string{"f[x](y)"}},
 		{"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\")($f[x](y)$)", []string{"f[x](y)"}},
 		{"Pay $5 [guide](https://example.org) + 1$", nil},
+		{"Pay $5 via [guide](guide.md) + 1$", nil},
 		{"Set $HOME via [guide](https://example.org) and pay 5$", nil},
+		{"Set $HOME via [guide](guide.md) and pay 5$", nil},
+		{"Set $PATH: see [guide](overview) and pay 5$", nil},
 	} {
 		checkRootMathFormulas(t, tc.src, tc.wantMath)
 	}
@@ -137,18 +150,25 @@ func TestPriceAndShellVarBeforeDollarLinkTitleKeepLinksAndMath(t *testing.T) {
 
 func checkRelativeShellLinkCases(t *testing.T) {
 	t.Helper()
-	const previewOnly = "Set $PATH: see [guide](guide.md)"
-	for _, got := range []string{marksani.Render([]byte(previewOnly)), marksani.Preview([]byte(previewOnly))} {
-		if !strings.Contains(got, `<a href="guide.md">guide</a>`) || strings.Contains(got, `math-inline`) {
-			t.Fatalf("unexpected relative link output for %q: %q", previewOnly, got)
+	for _, previewOnly := range []string{
+		"Set $PATH: see [guide](guide.md)",
+		"Set $HOME/bin: see [guide](guide.md)",
+		"Set $HOME via [guide](guide.md)",
+	} {
+		for _, got := range []string{marksani.Render([]byte(previewOnly)), marksani.Preview([]byte(previewOnly))} {
+			if !strings.Contains(got, `<a href="guide.md">guide</a>`) || strings.Contains(got, `math-inline`) {
+				t.Fatalf("unexpected relative link output for %q: %q", previewOnly, got)
+			}
 		}
-	}
-	if len(marksani.PreviewBlocks([]byte(previewOnly))[0].Runs) < 2 {
-		t.Fatalf("PreviewBlocks(%q) swallowed link into math: %+v", previewOnly, marksani.PreviewBlocks([]byte(previewOnly)))
+		if len(marksani.PreviewBlocks([]byte(previewOnly))[0].Runs) < 2 {
+			t.Fatalf("PreviewBlocks(%q) swallowed link into math: %+v", previewOnly, marksani.PreviewBlocks([]byte(previewOnly)))
+		}
 	}
 	for _, src := range []string{
 		"Set $PATH: see [guide](guide.md) ($x$).",
 		"Set $PATH: see [guide](guide.md)($x$).",
+		"Set $HOME/bin: see [guide](guide.md) ($x$).",
+		"Set $HOME/bin: see [guide](guide.md)($x$).",
 		"Pay $5: see [guide](guide.md)($x$).",
 	} {
 		checkLinkWithTrailingMath(t, src, "guide.md")
