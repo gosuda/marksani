@@ -899,13 +899,27 @@ func isPlausibleAutolink(rest []byte) bool {
 	if hasAutolinkDisallowedByte(rest) {
 		return false
 	}
-	if colon := bytes.IndexByte(rest, ':'); colon > 0 && colon <= 32 {
-		return allBytes(rest[:colon], isSchemeByte)
+	if colon := bytes.IndexByte(rest, ':'); colon >= 0 {
+		return isPlausibleURIScheme(rest[:colon])
 	}
-	if at := bytes.IndexByte(rest, '@'); at > 0 {
-		return allBytes(rest[:at], isEmailLocalByte) && allBytes(rest[at+1:], isEmailDomainByte)
+	if at := bytes.IndexByte(rest, '@'); at >= 0 {
+		return isPlausibleEmailAutolink(rest[:at], rest[at+1:])
 	}
-	return false
+	return allBytes(rest, isEmailLocalByte)
+}
+
+func isPlausibleURIScheme(scheme []byte) bool {
+	return len(scheme) >= 1 && len(scheme) <= 32 && allBytes(scheme, isSchemeByte)
+}
+
+func isPlausibleEmailAutolink(local, domain []byte) bool {
+	if len(local) == 0 || !allBytes(local, isEmailLocalByte) {
+		return false
+	}
+	if bytes.HasPrefix(domain, []byte("-")) || bytes.HasPrefix(domain, []byte(".")) || bytes.Contains(domain, []byte("..")) {
+		return false
+	}
+	return allBytes(domain, isEmailDomainByte)
 }
 
 func hasAutolinkDisallowedByte(rest []byte) bool {

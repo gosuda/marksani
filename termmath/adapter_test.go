@@ -22,6 +22,8 @@ func TestParsedFormula(t *testing.T) {
 		{`x_i^2`, tm.Reading{Text: "xᵢ²", Cells: 3, Verdict: tm.Exact}},
 		{`{a+b}^2`, tm.Reading{Text: "(a+b)²", Cells: 6, Verdict: tm.Exact}},
 		{`{x^2}^3`, tm.Reading{Text: "(x²)³", Cells: 5, Verdict: tm.Exact}},
+		{`{f'}^2`, tm.Reading{Text: "(f′)²", Cells: 5, Verdict: tm.Exact}},
+		{`{f'{}}^2`, tm.Reading{Text: "(f′)²", Cells: 5, Verdict: tm.Exact}},
 		{`{x{}}^2+{\displaystyle y}_0`, tm.Reading{Text: "x²+y₀", Cells: 5, Verdict: tm.Exact}},
 		{`\left(a+b\right)\times c`, tm.Reading{Text: "(a+b)×c", Cells: 7, Verdict: tm.Exact}},
 		{`\left[a+b\right]`, tm.Reading{Text: "[a+b]", Cells: 5, Verdict: tm.Exact}},

@@ -304,13 +304,17 @@ func TestIncompleteHTMLGrammarAndSetextTaskGuard(t *testing.T) {
 		{"if a<b && c>d", "<p>if a&lt;b &amp;&amp; c&gt;d</p>\n"},
 		{"fn(a<b)", "<p>fn(a&lt;b)</p>\n"},
 		{"a<b, c", "<p>a&lt;b, c</p>\n"},
+		{"visit <foo_bar:baz", "<p>visit &lt;foo_bar:baz</p>\n"},
+		{"mail <user@-bad", "<p>mail &lt;user@-bad</p>\n"},
 		{"item <span class=\"box", "<p>item </p>\n"},
 		{"item <input disabled type=\"checkbox", "<p>item </p>\n"},
 		{"item </span", "<p>item </p>\n"},
 		{"item <!-- comment", "<p>item </p>\n"},
 		{"item <![CDATA[raw", "<p>item </p>\n"},
 		{"item <!DOCTYPE html", "<p>item </p>\n"},
+		{"visit <git+ssh", "<p>visit </p>\n"},
 		{"visit <https://example.org/pa", "<p>visit </p>\n"},
+		{"mail <first.last", "<p>mail </p>\n"},
 		{"mail <user@example.org", "<p>mail </p>\n"},
 	} {
 		if got := marksani.Preview([]byte(tc.src)); got != tc.wantPreview {
@@ -343,6 +347,13 @@ func TestTablePreviewHTMLEscapedCodePipesAndBudgetGuard(t *testing.T) {
 		t.Fatalf("Render(%q) =\n%s\nwant:\n%s", mixed, got, wantMixed)
 	}
 	checkFragmentDelivery(t, mixed)
+
+	const mismatched = "| `a|b|c` |\n| --- | --- |\n"
+	const wantMismatched = "<p>| <code>a|b|c</code> |\n| --- | --- |</p>\n"
+	if got := marksani.Render([]byte(mismatched)); got != wantMismatched {
+		t.Fatalf("Render(%q) = %q, want %q", mismatched, got, wantMismatched)
+	}
+	checkFragmentDelivery(t, mismatched)
 
 	const evenSlashes = "| A\\\\| B |\n| --- | --- |\n| c\\\\| d |\n"
 	const wantEven = "<table>\n<thead>\n<tr>\n<th>A\\</th>\n<th>B</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>c\\</td>\n<td>d</td>\n</tr>\n</tbody>\n</table>\n"

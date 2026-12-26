@@ -11,6 +11,7 @@ type termExpr struct {
 	kind     string
 	value    string
 	children []termmath.Expression
+	scripted bool
 }
 
 func (e termExpr) Parts() (string, string, []termmath.Expression) {
@@ -187,7 +188,12 @@ func termScripts(v *Scripts, alphabet string) termExpr {
 	if v.Sup != nil {
 		base = termExpr{kind: "sup", children: []termmath.Expression{base, termNodes(v.Sup.Body, alphabet)}}
 	}
+	base.scripted = base.scripted || hasScriptAttachments(v)
 	return base
+}
+
+func hasScriptAttachments(v *Scripts) bool {
+	return v.Primes > 0 || v.Sub != nil || v.Sup != nil
 }
 
 func groupScriptBase(raw Node, base termExpr) termExpr {
@@ -205,7 +211,7 @@ func isSingleUnscriptedRow(expr termExpr) bool {
 		}
 		expr = inner
 	}
-	return expr.kind != "row" && expr.kind != "sup" && expr.kind != "sub"
+	return !expr.scripted && expr.kind != "row"
 }
 
 func attachPrimes(base termExpr, count int) termExpr {

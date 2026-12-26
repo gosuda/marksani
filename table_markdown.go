@@ -278,7 +278,7 @@ func tryDelimiterCodePipeTable(p *ast.Paragraph, src []byte, fc *fragmentContext
 			continue
 		}
 		head := splitTableRow(src, lines[i-1])
-		if len(head.cells) == 0 || len(head.cells) > len(aligns) {
+		if len(head.cells) != len(aligns) {
 			return true
 		}
 		rows, needsCustom := collectBodySplits(src, lines[i+1:], head.needsCustom)
