@@ -752,12 +752,53 @@ func (s inlineMathScan) hasProseLinkAfter(base int) bool {
 }
 
 func hasProseDollarPrefix(body []byte) bool {
-	n := max(leadingShellLen(body), leadingAmountLen(body))
-	if n == 0 || n >= len(body) || !isHTMLSpace(body[n]) {
+	n := max(leadingShellPathLen(body), leadingAmountLen(body))
+	if n == 0 || n >= len(body) {
 		return false
 	}
-	rest := bytes.TrimLeft(body[n:], " \t")
-	return len(rest) > 0 && !isMathOpByte(rest[0])
+	rest, ok := proseAfterToken(body[n:])
+	return ok && len(rest) > 0 && !isMathOpByte(rest[0]) && !bytes.HasPrefix(rest, []byte(":="))
+}
+
+func proseAfterToken(tail []byte) ([]byte, bool) {
+	if isHTMLSpace(tail[0]) {
+		return bytes.TrimLeft(tail, " \t"), true
+	}
+	j := skipProseStopPunct(tail)
+	if j == 0 {
+		return nil, false
+	}
+	if j < len(tail) && !isHTMLSpace(tail[j]) && tail[j] != '[' {
+		return nil, false
+	}
+	return bytes.TrimLeft(tail[j:], " \t"), true
+}
+
+func skipProseStopPunct(tail []byte) int {
+	i := 0
+	for i < len(tail) && strings.IndexByte(`:;,.)]!?"`, tail[i]) >= 0 {
+		i++
+	}
+	return i
+}
+
+func leadingShellPathLen(body []byte) int {
+	n := leadingShellLen(body)
+	for n > 0 && n < len(body) && body[n] == '/' {
+		seg := n + 1
+		for seg < len(body) && isPathSegByte(body[seg]) {
+			seg++
+		}
+		if seg == n+1 {
+			break
+		}
+		n = seg
+	}
+	return n
+}
+
+func isPathSegByte(b byte) bool {
+	return isTagNameByte(b) || b == '_' || b == '.'
 }
 
 func leadingShellLen(body []byte) int {

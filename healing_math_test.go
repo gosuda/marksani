@@ -78,6 +78,11 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$2+f[x](y)$", []string{"2+f[x](y)"}},
 		{"$2 + f[x](y)$", []string{"2 + f[x](y)"}},
 		{"$LHS = f[x](y)$", []string{"LHS = f[x](y)"}},
+		{"$LHS := f[x](y)$", []string{"LHS := f[x](y)"}},
+		{"$LHS:=f[x](y)$", []string{"LHS:=f[x](y)"}},
+		{"Set $PATH: see [guide](guide.md) ($x$).", []string{"x"}},
+		{"Set $PATH: see [guide](guide.md)($x$).", []string{"x"}},
+		{"Set $HOME/bin: see [guide](guide.md) ($x$).", []string{"x"}},
 		{"$\\sqrt[3]{8}$\n\n[3]: /notes", []string{"\\sqrt[3]{8}"}},
 		{"$a[i][j](x)$\n\n[j]: /notes", []string{"a[i][j](x)"}},
 		{"$f[x](y)$ and [guide](https://example.org \"Run `setup` from bash$\")", []string{"f[x](y)"}},
@@ -121,7 +126,28 @@ func TestPriceAndShellVarBeforeDollarLinkTitleKeepLinksAndMath(t *testing.T) {
 		"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\") and $x$",
 		"[guide][ref]($x$)\n\n[ref]: https://example.org",
 	} {
-		checkLinkWithTrailingMath(t, src)
+		checkLinkWithTrailingMath(t, src, "https://example.org")
+	}
+	checkRelativeShellLinkCases(t)
+}
+
+func checkRelativeShellLinkCases(t *testing.T) {
+	t.Helper()
+	const previewOnly = "Set $PATH: see [guide](guide.md)"
+	for _, got := range []string{marksani.Render([]byte(previewOnly)), marksani.Preview([]byte(previewOnly))} {
+		if !strings.Contains(got, `<a href="guide.md">guide</a>`) || strings.Contains(got, `math-inline`) {
+			t.Fatalf("unexpected relative link output for %q: %q", previewOnly, got)
+		}
+	}
+	if len(marksani.PreviewBlocks([]byte(previewOnly))[0].Runs) < 2 {
+		t.Fatalf("PreviewBlocks(%q) swallowed link into math: %+v", previewOnly, marksani.PreviewBlocks([]byte(previewOnly)))
+	}
+	for _, src := range []string{
+		"Set $PATH: see [guide](guide.md) ($x$).",
+		"Set $PATH: see [guide](guide.md)($x$).",
+		"Pay $5: see [guide](guide.md)($x$).",
+	} {
+		checkLinkWithTrailingMath(t, src, "guide.md")
 	}
 }
 
@@ -137,10 +163,10 @@ func checkLinkWithoutMath(t *testing.T, src string) {
 	}
 }
 
-func checkLinkWithTrailingMath(t *testing.T, src string) {
+func checkLinkWithTrailingMath(t *testing.T, src, href string) {
 	t.Helper()
 	for _, got := range []string{marksani.Render([]byte(src)), marksani.Preview([]byte(src))} {
-		if !strings.Contains(got, `<a href="https://example.org"`) || !strings.Contains(got, `<span class="math-inline">x</span>`) {
+		if !strings.Contains(got, `<a href="`+href+`"`) || !strings.Contains(got, `<span class="math-inline">x</span>`) {
 			t.Fatalf("missing link or inline math for %q: %q", src, got)
 		}
 	}
