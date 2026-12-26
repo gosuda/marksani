@@ -85,6 +85,10 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$AB, 甲 [i](x)$", []string{"AB, 甲 [i](x)"}},
 		{"$PATH: 甲[i](x)$", []string{"PATH: 甲[i](x)"}},
 		{"$PATH: 甲[i](u.val)$", []string{"PATH: 甲[i](u.val)"}},
+		{"$AB: 甲[idx](val)^2$", []string{"AB: 甲[idx](val)^2"}},
+		{"$AB: 甲[idx](u.val)^2$", []string{"AB: 甲[idx](u.val)^2"}},
+		{"$AB: 甲[idx](val)$", []string{"AB: 甲[idx](val)"}},
+		{"$AB: 甲[idx](val) + 1$", []string{"AB: 甲[idx](val) + 1"}},
 		{"$2+f[x](y)$", []string{"2+f[x](y)"}},
 		{"$2 + f[x](y)$", []string{"2 + f[x](y)"}},
 		{"$2 f[x](y)^2$", []string{"2 f[x](y)^2"}},
@@ -95,6 +99,8 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$AB arccos dx/dt [x](y)^2$", []string{"AB arccos dx/dt [x](y)^2"}},
 		{"$AB arctan dx/dt [x](y)^2$", []string{"AB arctan dx/dt [x](y)^2"}},
 		{"$AB dx/dt [x](y)^2$", []string{"AB dx/dt [x](y)^2"}},
+		{"$AB dx dV/dt [x](y)^2$", []string{"AB dx dV/dt [x](y)^2"}},
+		{"$AB dP/dT [x](y)^2$", []string{"AB dP/dT [x](y)^2"}},
 		{"$2! f[x](y)^2$", []string{"2! f[x](y)^2"}},
 		{"$2! [x](y)^2$", []string{"2! [x](y)^2"}},
 		{"$AB f[x](y)$", []string{"AB f[x](y)"}},
@@ -138,6 +144,7 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"设置 $HOME，见[指南](guide.md) ($x$)。", []string{"x"}},
 		{"设置 $HOME: 见[指南](guide.md) ($x$)。", []string{"x"}},
 		{"设置 $HOME: 见[指南](overview) ($x$)。", []string{"x"}},
+		{"设置 $HOME: 见[指南](overview) ($\\alpha$)。", []string{"\\alpha"}},
 		{"设置 $HOME，见[指南](overview) ($x$)。", []string{"x"}},
 		{"设置 $HOME，见[指南](overview)（$x$）。", []string{"x"}},
 		{"设置 $HOME，见[指南](overview)：$\\alpha > 0$。", []string{"\\alpha > 0"}},
@@ -261,6 +268,8 @@ func checkExtensionlessAndRejectedCloserCases(t *testing.T) {
 		"Use $AB 甲[i](u.val)$per item",
 		"Use $AB, 甲[i](x)$per item",
 		"Use $PATH: 甲[i](u.val)$per item",
+		"Use $PATH: 甲[idx](val)$per item",
+		"Use $AB: 甲[idx](val)^2$per item",
 		"Use $2 + f[i](x)$per item",
 	} {
 		if strings.Contains(marksani.Preview([]byte(src)), "math-inline") || strings.Contains(marksani.Render([]byte(src)), "math-inline") {
@@ -604,5 +613,25 @@ func TestTableLinkTitleAndHTMLBackticks(t *testing.T) {
 			t.Fatalf("Render(%q) = %q, want 2-column table", src, html)
 		}
 		checkFragmentDelivery(t, src)
+	}
+}
+
+func TestTableUnclosedHTMLTerminatorsStayLinear(t *testing.T) {
+	for _, cell := range []string{
+		strings.Repeat("<?", 3000) + "> `a|b`",
+		strings.Repeat("<!--", 3000) + "> `a|b`",
+		strings.Repeat("<![CDATA[", 3000) + "> `a|b`",
+		strings.Repeat(`[a](x`, 3000) + "> `a|b`",
+		strings.Repeat("<!D", 3000) + " `a|b`",
+		strings.Repeat(`<a x="<a z='" y="' u='" v="'"`, 1000) + " !> `a|b`",
+	} {
+		src := "| " + cell + " | tail |\n| --- | --- |\n"
+		blocks := projectedBlocks(t, src, marksani.Table)
+		if len(blocks[0].Children[0].Children) != 2 {
+			t.Fatalf("header cells = %d, want 2", len(blocks[0].Children[0].Children))
+		}
+		if !strings.HasPrefix(marksani.Preview([]byte(src)), "<table>") {
+			t.Fatalf("Preview lost table")
+		}
 	}
 }

@@ -868,7 +868,7 @@ func (s inlineMathScan) crossedPrefixedLink(base, stop int, spec bridgeSpec, all
 			continue
 		}
 		linkSpec := spec
-		linkSpec.proseLink = s.isProseStyledLink(r)
+		linkSpec.proseLink = s.isProseStyledLink(r, stop)
 		prefix := s.src[base+1 : r[0]]
 		attached := isAttachedLinkStart(s.src, r[0])
 		if attached && !canAttachCJKLink(prefix, linkSpec) {
@@ -882,7 +882,11 @@ func (s inlineMathScan) crossedPrefixedLink(base, stop int, spec bridgeSpec, all
 	return false
 }
 
-func (s inlineMathScan) isProseStyledLink(link [2]int) bool {
+func (s inlineMathScan) isProseStyledLink(link [2]int, stop int) bool {
+	after := s.src[link[1]:stop]
+	if !validProseLinkAfter(after, stop < len(s.src) && s.src[stop] == '$') {
+		return false
+	}
 	labelStart := link[0] + 1
 	if s.src[link[0]] == '!' {
 		labelStart++
@@ -895,6 +899,16 @@ func (s inlineMathScan) isProseStyledLink(link [2]int) bool {
 		return false
 	}
 	return isProseStyledLinkTail(s.src[tail[0]:tail[1]])
+}
+
+func validProseLinkAfter(after []byte, hasCloser bool) bool {
+	if len(after) > 0 && strings.IndexByte("^_'", after[0]) >= 0 {
+		return false
+	}
+	if !hasCloser {
+		return true
+	}
+	return len(after) > 0 && !bytes.ContainsAny(after, `\^_=+-*/<>`)
 }
 
 func (s inlineMathScan) linkTailEndingAt(end int) ([2]int, bool) {
@@ -1103,11 +1117,7 @@ func allowsContextualShellPath(before, tok []byte, dirSlash bool, spec bridgeSpe
 }
 
 func isLeibnizQuotient(tok []byte) bool {
-	return len(tok) == 5 && tok[0] == 'd' && isCalcVar(tok[1]) && tok[2] == '/' && tok[3] == 'd' && isCalcVar(tok[4])
-}
-
-func isCalcVar(b byte) bool {
-	return strings.IndexByte("xyztuvwrsfpq", b) >= 0
+	return len(tok) == 5 && tok[0] == 'd' && isASCIIAlpha(tok[1]) && tok[2] == '/' && tok[3] == 'd' && isASCIIAlpha(tok[4])
 }
 
 func isBareRelativePath(tok []byte) bool {

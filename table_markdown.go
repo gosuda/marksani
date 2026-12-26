@@ -31,6 +31,15 @@ type inlineRangeScan struct {
 	linkTails [][2]int
 }
 
+const (
+	closerGT = iota
+	closerPI
+	closerComment
+	closerCDATA
+	closerRParen
+	numCachedClosers
+)
+
 type codeScanner struct {
 	line         []byte
 	offsets      []int
@@ -39,9 +48,11 @@ type codeScanner struct {
 	fc           *fragmentContext
 	brackets     []bracketOpen
 	failed       map[int]bool
+	deadTagTail  map[int]bool
 	matched      [][2]int
 	links        [][2]int
 	linkTails    [][2]int
+	nextCloser   [numCachedClosers]int
 	cellEnd      int
 	cellEndValid bool
 }
@@ -144,7 +155,11 @@ func (s *codeScanner) tryInlineLinkTail(pos int, open bracketOpen) (int, bool) {
 	if pos+1 >= len(s.line) || s.line[pos+1] != '(' {
 		return 0, false
 	}
-	end, ok := closedInlineDestEnd(s.line, pos+2, s.cellLimit(pos+1))
+	limit := s.cellLimit(pos + 1)
+	if s.indexBeforeLimit(closerRParen, pos+2, limit, ")") < 0 {
+		return 0, false
+	}
+	end, ok := closedInlineDestEnd(s.line, pos+2, limit)
 	if !ok {
 		return 0, false
 	}
@@ -285,13 +300,18 @@ func parenAfterTitle(buf []byte, pos, limit int) (int, bool) {
 }
 
 func (s *codeScanner) stepAngleSpan(pos int) int {
-	if n := closedAngleSpanLen(s.line[pos:s.cellLimit(pos)]); n > 0 {
+	limit := s.cellLimit(pos)
+	if s.indexBeforeLimit(closerGT, pos+2, limit, ">") < 0 {
+		return pos + 1
+	}
+	if n := s.closedAngleSpanLen(pos, limit); n > 0 {
 		return pos + n
 	}
 	return pos + 1
 }
 
-func closedAngleSpanLen(sub []byte) int {
+func (s *codeScanner) closedAngleSpanLen(pos, limit int) int {
+	sub := s.line[pos:limit]
 	if len(sub) < 3 {
 		return 0
 	}
@@ -300,65 +320,108 @@ func closedAngleSpanLen(sub []byte) int {
 			return n
 		}
 	}
-	return closedHTMLLen(sub)
+	return s.closedHTMLLen(pos, limit)
 }
 
-func closedHTMLLen(sub []byte) int {
+func (s *codeScanner) closedHTMLLen(pos, limit int) int {
+	sub := s.line[pos:limit]
 	switch sub[1] {
 	case '?':
-		return suffixSpanLen(sub, 2, "?>")
+		return s.suffixSpanLen(pos, limit, 2, closerPI, "?>")
 	case '!':
-		return closedBangHTMLLen(sub)
+		return s.closedBangHTMLLen(pos, limit)
 	default:
 		if !isASCIIAlpha(sub[1]) {
 			return 0
 		}
-		return closedOpenTagLen(sub)
+		return s.closedOpenTagLen(pos, limit)
 	}
 }
 
-func suffixSpanLen(sub []byte, head int, closer string) int {
-	idx := bytes.Index(sub[head:], []byte(closer))
+func (s *codeScanner) indexBeforeLimit(slot, from, limit int, pat string) int {
+	if from >= limit {
+		return -1
+	}
+	idx := s.nextCloser[slot]
+	if idx < from {
+		rel := bytes.Index(s.line[from:], []byte(pat))
+		if rel < 0 {
+			idx = len(s.line)
+		} else {
+			idx = from + rel
+		}
+		s.nextCloser[slot] = idx
+	}
+	if idx+len(pat) > limit {
+		return -1
+	}
+	return idx
+}
+
+func (s *codeScanner) suffixSpanLen(pos, limit, head, slot int, closer string) int {
+	idx := s.indexBeforeLimit(slot, pos+head, limit, closer)
 	if idx < 0 {
 		return 0
 	}
-	return head + idx + len(closer)
+	return idx - pos + len(closer)
 }
 
-func closedBangHTMLLen(sub []byte) int {
+func (s *codeScanner) closedBangHTMLLen(pos, limit int) int {
+	sub := s.line[pos:limit]
 	switch {
 	case bytes.HasPrefix(sub, []byte("<!-->")):
 		return 5
 	case bytes.HasPrefix(sub, []byte("<!--->")):
 		return 6
 	case bytes.HasPrefix(sub, []byte("<!--")):
-		return suffixSpanLen(sub, 4, "-->")
+		return s.suffixSpanLen(pos, limit, 4, closerComment, "-->")
 	case bytes.HasPrefix(sub, []byte("<![CDATA[")):
-		return suffixSpanLen(sub, 9, "]]>")
+		return s.suffixSpanLen(pos, limit, 9, closerCDATA, "]]>")
 	case isASCIIAlpha(sub[2]):
-		return suffixSpanLen(sub, 2, ">")
+		return s.suffixSpanLen(pos, limit, 2, closerGT, ">")
 	default:
 		return 0
 	}
 }
 
-func closedOpenTagLen(sub []byte) int {
+func (s *codeScanner) closedOpenTagLen(pos, limit int) int {
+	sub := s.line[pos:limit]
 	i := 2
 	for i < len(sub) && isTagNameByte(sub[i]) {
 		i++
 	}
+	var visited []int
 	for i < len(sub) {
+		if s.deadTagTail[pos+i] {
+			s.markDeadTagTails(visited)
+			return 0
+		}
 		ws := skipInlineSpaces(sub, i, len(sub))
 		if end := openTagCloseLen(sub, ws); end > 0 {
 			return end
 		}
+		visited = append(visited, pos+i)
 		next, ok := stepClosedTagAttr(sub, i, ws)
 		if !ok {
+			s.markDeadTagTails(visited)
 			return 0
 		}
 		i = next
 	}
+	s.markDeadTagTails(visited)
 	return 0
+}
+
+func (s *codeScanner) markDeadTagTails(visited []int) {
+	if len(visited) == 0 {
+		return
+	}
+	if s.deadTagTail == nil {
+		s.deadTagTail = make(map[int]bool, len(visited))
+	}
+	for _, idx := range visited {
+		s.deadTagTail[idx] = true
+	}
 }
 
 func openTagCloseLen(sub []byte, pos int) int {
