@@ -19,7 +19,7 @@ type backtickRun struct {
 
 type tableRowSplit struct {
 	cells          []text.Segment
-	needsCustom    bool
+	hasCodePipe    bool
 	pipeFramedHead bool
 	startsWithPipe bool
 }
@@ -133,22 +133,6 @@ func hasPipeInsideCode(src []byte, code [][2]int) bool {
 	return false
 }
 
-func hasEvenBackslashPipe(src []byte, start, stop int, code [][2]int) bool {
-	for pos := start; pos < stop; pos++ {
-		if src[pos] != '|' {
-			continue
-		}
-		if _, inCode := insideCodeRange(code, pos); inCode {
-			continue
-		}
-		slashes := backslashesBefore(src, lastCodeEndBefore(code, start, pos), pos)
-		if slashes > 0 && slashes%2 == 0 {
-			return true
-		}
-	}
-	return false
-}
-
 func isRowSpace(b byte) bool {
 	return util.IsSpace(b)
 }
@@ -171,9 +155,8 @@ func splitTableRow(src []byte, seg text.Segment) tableRowSplit {
 	code := matchedBacktickRanges(src[start:stop], start)
 	leadPipe := isStructuralPipe(src, start, start, code)
 	trailPipe := stop-1 > start && isStructuralPipe(src, start, stop-1, code)
-	evenPipe := hasEvenBackslashPipe(src, start, stop, code)
 	out := tableRowSplit{
-		needsCustom:    hasPipeInsideCode(src, code) || evenPipe,
+		hasCodePipe:    hasPipeInsideCode(src, code),
 		startsWithPipe: leadPipe,
 		pipeFramedHead: leadPipe && trailPipe,
 	}
@@ -202,27 +185,6 @@ func collectRowCells(src []byte, start, stop int, framed bool, code [][2]int) []
 		cells = append(cells, text.NewSegment(cStart, cStop))
 	}
 	return cells
-}
-
-func countTableRowCells(line []byte) int {
-	return len(splitTableRow(line, text.NewSegment(0, len(line))).cells)
-}
-
-func goldmarkRowCells(line []byte) int {
-	line = util.TrimRightSpace(util.TrimLeftSpace(line))
-	line = bytes.TrimSuffix(bytes.TrimPrefix(line, []byte("|")), []byte("|"))
-	cells := 0
-	for pos := 0; pos < len(line); cells++ {
-		pos = nextGoldmarkCellEnd(line, pos) + 1
-	}
-	return cells
-}
-
-func nextGoldmarkCellEnd(line []byte, pos int) int {
-	for pos < len(line) && (line[pos] != '|' || pos > 0 && line[pos-1] == '\\') {
-		pos++
-	}
-	return pos
 }
 
 func parseTableAlignments(line []byte) []extast.Alignment {
@@ -278,13 +240,11 @@ func tryDelimiterCodePipeTable(p *ast.Paragraph, src []byte, fc *fragmentContext
 			continue
 		}
 		head := splitTableRow(src, lines[i-1])
-		if len(head.cells) != len(aligns) {
+		if !validDelimiterHeader(head, len(aligns)) {
 			return true
 		}
-		rows, needsCustom := collectBodySplits(src, lines[i+1:], head.needsCustom)
-		if !needsCustom {
-			return true
-		}
+		fc.addTableCells(len(aligns) * (len(lines) - i))
+		rows := collectBodySplits(src, lines[i+1:])
 		table := buildTableAST(lines[i-1:], head.cells, rows, aligns)
 		fc.customTables = append(fc.customTables, table)
 		replaceParagraphTail(p, lines, i-1, table)
@@ -293,15 +253,19 @@ func tryDelimiterCodePipeTable(p *ast.Paragraph, src []byte, fc *fragmentContext
 	return false
 }
 
-func collectBodySplits(src []byte, bodyLines []text.Segment, initial bool) ([][]text.Segment, bool) {
-	rows := make([][]text.Segment, len(bodyLines))
-	needsCustom := initial
-	for i, seg := range bodyLines {
-		split := splitTableRow(src, seg)
-		rows[i] = split.cells
-		needsCustom = needsCustom || split.needsCustom
+func validDelimiterHeader(head tableRowSplit, columns int) bool {
+	if head.hasCodePipe {
+		return len(head.cells) == columns
 	}
-	return rows, needsCustom
+	return len(head.cells) > 0 && len(head.cells) <= columns
+}
+
+func collectBodySplits(src []byte, bodyLines []text.Segment) [][]text.Segment {
+	rows := make([][]text.Segment, len(bodyLines))
+	for i, seg := range bodyLines {
+		rows[i] = splitTableRow(src, seg).cells
+	}
+	return rows
 }
 
 func tryFrontierPartialTable(p *ast.Paragraph, src []byte, fc *fragmentContext) {
@@ -388,6 +352,9 @@ func populateRowCells(row ast.Node, cells []text.Segment, aligns []extast.Alignm
 }
 
 func replaceParagraphTail(p *ast.Paragraph, lines []text.Segment, tableStart int, table *extast.Table) {
+	if tableStart == 0 {
+		table.SetBlankPreviousLines(p.HasBlankPreviousLines())
+	}
 	p.SetSource(lines[:tableStart])
 	p.Parent().InsertAfter(p, table)
 	if tableStart == 0 {

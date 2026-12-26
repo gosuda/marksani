@@ -13,7 +13,6 @@ import (
 	extast "github.com/yuin/goldmark/v2/extension/ast"
 	"github.com/yuin/goldmark/v2/parser"
 	gmhtml "github.com/yuin/goldmark/v2/renderer/html"
-	"github.com/yuin/goldmark/v2/text"
 	"github.com/yuin/goldmark/v2/util"
 )
 
@@ -27,7 +26,7 @@ const (
 var (
 	errFragmentLimit = errors.New("marksani: fragment expansion limit")
 	fragmentParser   = parser.New(
-		parser.WithExtensions(inline.NewParser(), extension.NewTableParser()),
+		parser.WithExtensions(inline.NewParser()),
 		parser.WithBlockParsers(util.Prioritized[parser.BlockParser](displayMathBlockParser{}, 550)),
 		parser.WithInlineParsers(
 			util.Prioritized[parser.InlineParser](paragraphTaskParser{}, 0),
@@ -38,8 +37,7 @@ var (
 			util.Prioritized[parser.InlineParser](healDelimiterParser{}, 498),
 		),
 		parser.WithParagraphTransformers(
-			util.Prioritized[parser.ParagraphTransformer](tableGuard{}, 150),
-			util.Prioritized[parser.ParagraphTransformer](codePipeTableTransformer{}, 180),
+			util.Prioritized[parser.ParagraphTransformer](codePipeTableTransformer{}, 200),
 		),
 	)
 	fragmentRenderer = gmhtml.New(
@@ -201,24 +199,6 @@ func delimiterColumns(line []byte) int {
 		columns++
 	}
 	return columns
-}
-
-type tableGuard struct{}
-
-func (tableGuard) Transform(p *ast.Paragraph, reader text.Reader, context parser.Context) {
-	lines := p.Source()
-	cells := 0
-	for i := 1; i < len(lines); i++ {
-		if columns := delimiterColumns(lines[i].Bytes(reader.Source())); columns > 0 {
-			if headerTooWide(lines[i-1].Bytes(reader.Source()), columns) {
-				return
-			}
-			cells = columns * (len(lines) - i)
-			break
-		}
-	}
-	pc := context.(*fragmentContext)
-	pc.addTableCells(cells)
 }
 
 func (pc *fragmentContext) addTableCells(cells int) {

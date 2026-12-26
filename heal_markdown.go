@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/gosuda/marksani/internal/inline"
@@ -753,7 +754,7 @@ func (incompleteHTMLParser) Parse(parent ast.Node, block text.Reader, pc parser.
 		return nil
 	}
 	rest := bytes.TrimRight(line, "\r\n")
-	if !isPlausibleIncompleteHTML(rest) {
+	if !isPlausibleIncompleteHTML(rest, block.PrecedingCharacter()) {
 		return nil
 	}
 	if len(bytes.TrimRight(block.Source()[:seg.Start+len(rest)], " \t\n")) != fc.frontier {
@@ -763,7 +764,7 @@ func (incompleteHTMLParser) Parse(parent ast.Node, block text.Reader, pc parser.
 	return newHiddenInlineNode()
 }
 
-func isPlausibleIncompleteHTML(raw []byte) bool {
+func isPlausibleIncompleteHTML(raw []byte, before rune) bool {
 	if len(raw) < 2 || bytes.IndexByte(raw, '>') >= 0 {
 		return false
 	}
@@ -775,7 +776,7 @@ func isPlausibleIncompleteHTML(raw []byte) bool {
 	case '/':
 		return isPlausibleCloseTag(raw[2:])
 	default:
-		return isASCIIAlpha(raw[1]) && (isPlausibleOpenTag(raw[1:]) || isPlausibleAutolink(raw[1:]))
+		return isASCIIAlpha(raw[1]) && (isPlausibleOpenTag(raw[1:]) || isPlausibleAutolink(raw[1:], before))
 	}
 }
 
@@ -895,7 +896,7 @@ func consumeOpenTagValue(rest []byte, pos int) (int, bool, bool) {
 	return i, i == len(rest), true
 }
 
-func isPlausibleAutolink(rest []byte) bool {
+func isPlausibleAutolink(rest []byte, before rune) bool {
 	if hasAutolinkDisallowedByte(rest) {
 		return false
 	}
@@ -905,7 +906,14 @@ func isPlausibleAutolink(rest []byte) bool {
 	if at := bytes.IndexByte(rest, '@'); at >= 0 {
 		return isPlausibleEmailAutolink(rest[:at], rest[at+1:])
 	}
-	return allBytes(rest, isEmailLocalByte)
+	return !isOperandBeforeAngle(before) && allBytes(rest, isEmailLocalByte)
+}
+
+func isOperandBeforeAngle(r rune) bool {
+	if r == utf8.RuneError {
+		return false
+	}
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || strings.ContainsRune("_)]}", r)
 }
 
 func isPlausibleURIScheme(scheme []byte) bool {

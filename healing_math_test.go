@@ -301,6 +301,8 @@ func TestIncompleteHTMLGrammarAndSetextTaskGuard(t *testing.T) {
 		src, wantPreview string
 	}{
 		{"x <y + z", "<p>x &lt;y + z</p>\n"},
+		{"if x<y+1", "<p>if x&lt;y+1</p>\n"},
+		{"if (x)<y+1", "<p>if (x)&lt;y+1</p>\n"},
 		{"if a<b && c>d", "<p>if a&lt;b &amp;&amp; c&gt;d</p>\n"},
 		{"fn(a<b)", "<p>fn(a&lt;b)</p>\n"},
 		{"a<b, c", "<p>a&lt;b, c</p>\n"},
@@ -335,7 +337,7 @@ func TestIncompleteHTMLGrammarAndSetextTaskGuard(t *testing.T) {
 	checkFragmentDelivery(t, setextInItem)
 }
 
-func TestTablePreviewHTMLEscapedCodePipesAndBudgetGuard(t *testing.T) {
+func TestTablePreviewHTMLEscapedCodePipes(t *testing.T) {
 	const partial = "| A | B |\n| `c\\|d` | y"
 	const wantPartial = "<table>\n<thead>\n<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><code>c|d</code></td>\n<td>y</td>\n</tr>\n</tbody>\n</table>\n"
 	if got := marksani.Preview([]byte(partial)); got != wantPartial {
@@ -348,26 +350,32 @@ func TestTablePreviewHTMLEscapedCodePipesAndBudgetGuard(t *testing.T) {
 	}
 	checkFragmentDelivery(t, mixed)
 
-	const mismatched = "| `a|b|c` |\n| --- | --- |\n"
-	const wantMismatched = "<p>| <code>a|b|c</code> |\n| --- | --- |</p>\n"
-	if got := marksani.Render([]byte(mismatched)); got != wantMismatched {
-		t.Fatalf("Render(%q) = %q, want %q", mismatched, got, wantMismatched)
-	}
-	checkFragmentDelivery(t, mismatched)
-
 	const evenSlashes = "| A\\\\| B |\n| --- | --- |\n| c\\\\| d |\n"
 	const wantEven = "<table>\n<thead>\n<tr>\n<th>A\\</th>\n<th>B</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>c\\</td>\n<td>d</td>\n</tr>\n</tbody>\n</table>\n"
 	if got := marksani.Render([]byte(evenSlashes)); got != wantEven {
 		t.Fatalf("Render(%q) =\n%s\nwant:\n%s", evenSlashes, got, wantEven)
 	}
 	checkFragmentDelivery(t, evenSlashes)
+}
 
-	for _, oversized := range []string{
-		"|a\\\\|b" + strings.Repeat("|a", 127) + "|\n" + strings.Repeat("|-", 128) + "|\n" + strings.Repeat("x\n", 130),
+func TestTableHeaderMismatchAndEvenBackslashBudget(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{"| `a|b` |\n| --- | --- |\n", "<p>| <code>a|b</code> |\n| --- | --- |</p>\n"},
+		{"| `a|b|c` |\n| --- | --- |\n", "<p>| <code>a|b|c</code> |\n| --- | --- |</p>\n"},
+		{"| A\\\\| B | C |\n| --- | --- |\n", "<p>| A\\| B | C |\n| --- | --- |</p>\n"},
 	} {
-		blocks := marksani.Blocks([]byte(oversized))
-		if len(blocks) != 1 || blocks[0].Kind != marksani.Literal {
-			t.Fatalf("oversized table bypassed maxTableCells: %+v", blocks)
+		if got := marksani.Render([]byte(tc.src)); got != tc.want {
+			t.Fatalf("Render(%q) = %q, want %q", tc.src, got, tc.want)
 		}
+		checkFragmentDelivery(t, tc.src)
+	}
+
+	oversized := "|a\\\\|b" + strings.Repeat("|a", 126) + "|\n" + strings.Repeat("|-", 128) + "|\n" + strings.Repeat("x\n", 130)
+	if blocks := marksani.Blocks([]byte(oversized)); len(blocks) != 1 || blocks[0].Kind != marksani.Literal {
+		t.Fatalf("oversized 128-column table bypassed maxTableCells: %+v", blocks)
+	}
+	overwide := "|a\\\\|b" + strings.Repeat("|a", 127) + "|\n" + strings.Repeat("|-", 128) + "|\n" + strings.Repeat("x\n", 130)
+	if blocks := marksani.Blocks([]byte(overwide)); len(blocks) != 1 || blocks[0].Kind != marksani.Paragraph {
+		t.Fatalf("129-cell header above 128-column delimiter should stay paragraph: %+v", blocks)
 	}
 }
