@@ -84,6 +84,7 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$AB, 甲[i](x)$", []string{"AB, 甲[i](x)"}},
 		{"$AB, 甲 [i](x)$", []string{"AB, 甲 [i](x)"}},
 		{"$PATH: 甲[i](x)$", []string{"PATH: 甲[i](x)"}},
+		{"$PATH: 甲[i](u.val)$", []string{"PATH: 甲[i](u.val)"}},
 		{"$2+f[x](y)$", []string{"2+f[x](y)"}},
 		{"$2 + f[x](y)$", []string{"2 + f[x](y)"}},
 		{"$2 f[x](y)^2$", []string{"2 f[x](y)^2"}},
@@ -93,6 +94,7 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$AB arcsin dx/dt [x](y)^2$", []string{"AB arcsin dx/dt [x](y)^2"}},
 		{"$AB arccos dx/dt [x](y)^2$", []string{"AB arccos dx/dt [x](y)^2"}},
 		{"$AB arctan dx/dt [x](y)^2$", []string{"AB arctan dx/dt [x](y)^2"}},
+		{"$AB dx/dt [x](y)^2$", []string{"AB dx/dt [x](y)^2"}},
 		{"$2! f[x](y)^2$", []string{"2! f[x](y)^2"}},
 		{"$2! [x](y)^2$", []string{"2! [x](y)^2"}},
 		{"$AB f[x](y)$", []string{"AB f[x](y)"}},
@@ -129,10 +131,13 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"Set $PATH: see /etc [guide](overview) ($x$).", []string{"x"}},
 		{"Set $PATH: see docs/setup [guide](overview) ($x$).", []string{"x"}},
 		{"Set $PATH: see /opt/go-1.22 [guide](overview) ($x$).", []string{"x"}},
+		{"Set $PATH to db/dl/ [guide](overview) ($x$).", []string{"x"}},
 		{"参考 $HOME: 详见[指南](guide.md) ($x$)。", []string{"x"}},
 		{"参考 $HOME: 详见[指南](overview) ($x$)。", []string{"x"}},
 		{"参考 $HOME：详见[指南](overview)（$x$）。", []string{"x"}},
 		{"设置 $HOME，见[指南](guide.md) ($x$)。", []string{"x"}},
+		{"设置 $HOME: 见[指南](guide.md) ($x$)。", []string{"x"}},
+		{"设置 $HOME: 见[指南](overview) ($x$)。", []string{"x"}},
 		{"设置 $HOME，见[指南](overview) ($x$)。", []string{"x"}},
 		{"设置 $HOME，见[指南](overview)（$x$）。", []string{"x"}},
 		{"设置 $HOME，见[指南](overview)：$\\alpha > 0$。", []string{"\\alpha > 0"}},
@@ -200,6 +205,7 @@ func checkRelativeShellLinkCases(t *testing.T) {
 		"Set $HOME via [guide](guide.md)",
 		"设置 $HOME，见[指南](guide.md)。",
 		"设置 $HOME：见[指南](guide.md)。",
+		"设置 $HOME: 见[指南](guide.md)。",
 	} {
 		checkLinkWithoutMath(t, src, "guide.md")
 	}
@@ -210,6 +216,7 @@ func checkRelativeShellLinkCases(t *testing.T) {
 		"Set $HOME/bin: see [guide](guide.md)($x$).",
 		"Pay $5: see [guide](guide.md)($x$).",
 		"设置 $HOME，见[指南](guide.md) ($x$)。",
+		"设置 $HOME: 见[指南](guide.md) ($x$)。",
 	} {
 		checkLinkWithTrailingMath(t, src, "guide.md", "x")
 	}
@@ -225,7 +232,9 @@ func checkExtensionlessAndRejectedCloserCases(t *testing.T) {
 		"Set $PATH: see ./bin [guide](overview).",
 		"Set $PATH: see /etc [guide](overview).",
 		"Set $PATH: see docs/setup [guide](overview).",
+		"Set $PATH to db/dl/ [guide](overview).",
 		"参考 $HOME: 详见[指南](overview)。",
+		"设置 $HOME: 见[指南](overview)。",
 		"参考 $HOME：详见[指南](overview)。",
 		"设置 $HOME，见[指南](overview)。",
 		"Pay $5 via [guide](overview) + 1$.",
@@ -251,6 +260,7 @@ func checkExtensionlessAndRejectedCloserCases(t *testing.T) {
 		"Use $矩阵[i](u.val)$per item",
 		"Use $AB 甲[i](u.val)$per item",
 		"Use $AB, 甲[i](x)$per item",
+		"Use $PATH: 甲[i](u.val)$per item",
 		"Use $2 + f[i](x)$per item",
 	} {
 		if strings.Contains(marksani.Preview([]byte(src)), "math-inline") || strings.Contains(marksani.Render([]byte(src)), "math-inline") {

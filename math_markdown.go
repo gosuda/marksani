@@ -34,6 +34,7 @@ type bridgeSpec struct {
 	shellLead    bool
 	explicitStop bool
 	cjkStop      bool
+	proseLink    bool
 }
 
 type displayMathNode struct {
@@ -866,17 +867,54 @@ func (s inlineMathScan) crossedPrefixedLink(base, stop int, spec bridgeSpec, all
 		if r[0] <= base || r[1] > stop {
 			continue
 		}
+		linkSpec := spec
+		linkSpec.proseLink = s.isProseStyledLink(r)
 		prefix := s.src[base+1 : r[0]]
 		attached := isAttachedLinkStart(s.src, r[0])
-		if attached && !canAttachCJKLink(prefix, spec) {
+		if attached && !canAttachCJKLink(prefix, linkSpec) {
 			continue
 		}
 		open := (allowPunctOnly || endsAtOpenGroup(s.src[r[1]:stop])) && !attached
-		if hasTokenProseBridge(prefix, spec, open) {
+		if hasTokenProseBridge(prefix, linkSpec, open) {
 			return true
 		}
 	}
 	return false
+}
+
+func (s inlineMathScan) isProseStyledLink(link [2]int) bool {
+	labelStart := link[0] + 1
+	if s.src[link[0]] == '!' {
+		labelStart++
+	}
+	tail, hasTail := s.linkTailEndingAt(link[1])
+	if !hasTail {
+		return labelStart < link[1]-1 && hasProseWord(s.src[labelStart:link[1]-1])
+	}
+	if labelStart >= tail[0]-1 || !hasProseWord(s.src[labelStart:tail[0]-1]) {
+		return false
+	}
+	return isProseStyledLinkTail(s.src[tail[0]:tail[1]])
+}
+
+func (s inlineMathScan) linkTailEndingAt(end int) ([2]int, bool) {
+	for _, t := range s.ranges.linkTails {
+		if t[1] == end {
+			return t, true
+		}
+	}
+	return [2]int{}, false
+}
+
+func isProseStyledLinkTail(raw []byte) bool {
+	if len(raw) == 0 || raw[0] == '[' || isProseLinkTail(raw) || hasBareFilenameTail(raw) {
+		return true
+	}
+	if len(raw) < 4 || raw[0] != '(' {
+		return false
+	}
+	inner := bytes.Trim(raw[1:len(raw)-1], " \t\r\n")
+	return allBytes(inner, isFilenameByte) && hasProseWord(inner)
 }
 
 func canAttachCJKLink(prefix []byte, spec bridgeSpec) bool {
@@ -890,14 +928,14 @@ func canAttachCJKLink(prefix []byte, spec bridgeSpec) bool {
 	if n == 0 || n >= len(prefix) {
 		return false
 	}
-	return hasCJKStopPunct(prefix[n:]) || hasNonMathProseWord(prefix[n:])
+	return allowsSingleCJKCue(prefix[n:], spec.proseLink) || hasNonMathProseWord(prefix[n:])
 }
 
-func hasCJKStopPunct(tail []byte) bool {
+func allowsSingleCJKCue(tail []byte, proseLink bool) bool {
 	punct := tail[:skipProseStopPunct(tail)]
 	for len(punct) > 0 {
 		r, size := utf8.DecodeRune(punct)
-		if r >= 0x3000 {
+		if r >= 0x3000 || (proseLink && strings.ContainsRune(":;.!?", r)) {
 			return true
 		}
 		punct = punct[size:]
@@ -919,7 +957,7 @@ func hasTokenProseBridge(prefix []byte, spec bridgeSpec, allowPunctOnly bool) bo
 		return false
 	}
 	spec.explicitStop = !isHTMLSpace(prefix[n])
-	spec.cjkStop = hasCJKStopPunct(prefix[n:])
+	spec.cjkStop = allowsSingleCJKCue(prefix[n:], spec.proseLink)
 	rest, ok := trimBridgeStart(prefix[n:])
 	if !ok || !isBridgeSafe(rest, spec) {
 		return false
@@ -1026,23 +1064,23 @@ func scanPathBoundRight(rest []byte, pos int) int {
 
 func isSlashInPath(rest []byte, i int, spec bridgeSpec) bool {
 	start, end := pathTokenBounds(rest, i)
-	tok := trimPathToken(rest[start:end])
+	tok, dirSlash := trimPathToken(rest[start:end])
 	if !isWellFormedPathToken(tok) {
 		return false
 	}
 	if isUnambiguousPathToken(tok) {
 		return true
 	}
-	return spec.shellLead && allowsContextualShellPath(rest[:start], tok, spec)
+	return spec.shellLead && allowsContextualShellPath(rest[:start], tok, dirSlash, spec)
 }
 
-func trimPathToken(raw []byte) []byte {
+func trimPathToken(raw []byte) ([]byte, bool) {
 	tok := bytes.TrimLeft(raw, "([\"'")
 	tok = bytes.TrimRight(tok, ",;:.)]\"'")
 	if len(tok) > 2 && tok[len(tok)-1] == '/' && tok[len(tok)-2] != '/' {
-		tok = tok[:len(tok)-1]
+		return tok[:len(tok)-1], true
 	}
-	return tok
+	return tok, false
 }
 
 func isWellFormedPathToken(tok []byte) bool {
@@ -1056,16 +1094,20 @@ func isUnambiguousPathToken(tok []byte) bool {
 	return (tok[0] == '/' && bytes.IndexByte(tok[1:], '/') > 0) || hasRelativeDotPath(tok)
 }
 
-func allowsContextualShellPath(before, tok []byte, spec bridgeSpec) bool {
+func allowsContextualShellPath(before, tok []byte, dirSlash bool, spec bridgeSpec) bool {
 	hasLeadWord := hasNonMathProseWord(before) || hasExplicitCJKCue(before, spec.cjkStop)
 	if tok[0] == '/' {
 		return spec.explicitStop || hasLeadWord
 	}
-	return hasLeadWord && isBareRelativePath(tok) && !isLeibnizQuotient(tok)
+	return hasLeadWord && isBareRelativePath(tok) && (dirSlash || !isLeibnizQuotient(tok))
 }
 
 func isLeibnizQuotient(tok []byte) bool {
-	return len(tok) == 5 && tok[0] == 'd' && isASCIIAlpha(tok[1]) && tok[2] == '/' && tok[3] == 'd' && isASCIIAlpha(tok[4])
+	return len(tok) == 5 && tok[0] == 'd' && isCalcVar(tok[1]) && tok[2] == '/' && tok[3] == 'd' && isCalcVar(tok[4])
+}
+
+func isCalcVar(b byte) bool {
+	return strings.IndexByte("xyztuvwrsfpq", b) >= 0
 }
 
 func isBareRelativePath(tok []byte) bool {
