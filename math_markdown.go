@@ -908,7 +908,39 @@ func validProseLinkAfter(after []byte, hasCloser bool) bool {
 	if !hasCloser {
 		return true
 	}
-	return len(after) > 0 && !bytes.ContainsAny(after, `\^_=+-*/<>`)
+	return len(after) > 0 && isPostLinkProseSafe(after, endsAtFormulaIntro(after))
+}
+
+func endsAtFormulaIntro(tail []byte) bool {
+	if endsAtOpenGroup(tail) {
+		return true
+	}
+	r, _ := utf8.DecodeLastRune(tail)
+	return unicode.Is(unicode.Pi, r) || (r >= 0x3000 && strings.ContainsRune("：；，、—", r))
+}
+
+func isPostLinkProseSafe(after []byte, allowDash bool) bool {
+	if bytes.Contains(after, []byte(":=")) {
+		return false
+	}
+	for i := range len(after) {
+		if allowDash && isSpacedDashByte(after, i) {
+			continue
+		}
+		if isDisallowedBridgeByte(after, i, shellBridge) {
+			return false
+		}
+	}
+	return true
+}
+
+func isSpacedDashByte(data []byte, i int) bool {
+	if data[i] != '-' {
+		return false
+	}
+	left := bytes.TrimRight(data[:i], "-")
+	right := bytes.TrimLeft(data[i+1:], "-")
+	return len(left) > 0 && isHTMLSpace(left[len(left)-1]) && len(right) > 0 && isHTMLSpace(right[0])
 }
 
 func (s inlineMathScan) linkTailEndingAt(end int) ([2]int, bool) {

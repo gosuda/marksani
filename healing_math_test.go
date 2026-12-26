@@ -89,6 +89,8 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$AB: 甲[idx](u.val)^2$", []string{"AB: 甲[idx](u.val)^2"}},
 		{"$AB: 甲[idx](val)$", []string{"AB: 甲[idx](val)"}},
 		{"$AB: 甲[idx](val) + 1$", []string{"AB: 甲[idx](val) + 1"}},
+		{"$AB: 甲[idx](val) - 1$", []string{"AB: 甲[idx](val) - 1"}},
+		{"$AB: 甲[idx](val) - (x + 1)$", []string{"AB: 甲[idx](val) - (x + 1)"}},
 		{"$2+f[x](y)$", []string{"2+f[x](y)"}},
 		{"$2 + f[x](y)$", []string{"2 + f[x](y)"}},
 		{"$2 f[x](y)^2$", []string{"2 f[x](y)^2"}},
@@ -145,6 +147,9 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"设置 $HOME: 见[指南](guide.md) ($x$)。", []string{"x"}},
 		{"设置 $HOME: 见[指南](overview) ($x$)。", []string{"x"}},
 		{"设置 $HOME: 见[指南](overview) ($\\alpha$)。", []string{"\\alpha"}},
+		{"设置 $HOME: 见[指南](overview) - ($\\alpha$)。", []string{"\\alpha"}},
+		{"设置 $HOME: 见[指南](overview) -- ($x$)。", []string{"x"}},
+		{"设置 $HOME: 见[指南](overview) non-default ($\\alpha$)。", []string{"\\alpha"}},
 		{"设置 $HOME，见[指南](overview) ($x$)。", []string{"x"}},
 		{"设置 $HOME，见[指南](overview)（$x$）。", []string{"x"}},
 		{"设置 $HOME，见[指南](overview)：$\\alpha > 0$。", []string{"\\alpha > 0"}},
@@ -258,6 +263,7 @@ func checkExtensionlessAndRejectedCloserCases(t *testing.T) {
 		{"Set $PATH: see /etc [guide](overview) ($x$).", "x"},
 		{"Set $PATH: see docs/setup [guide](overview) ($x$).", "x"},
 		{"设置 $HOME，见[指南](overview) ($x$)。", "x"},
+		{"设置 $HOME: 见[指南](overview) - ($\\alpha$)。", `\alpha`},
 	} {
 		checkLinkWithTrailingMath(t, tc.src, "overview", tc.tex)
 	}
