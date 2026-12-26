@@ -25,7 +25,10 @@ const (
 
 var (
 	errFragmentLimit = errors.New("marksani: fragment expansion limit")
-	fragmentParser   = parser.New(
+	refScanParser    = parser.New(
+		parser.WithBlockParsers(util.Prioritized[parser.BlockParser](displayMathBlockParser{}, 550)),
+	)
+	fragmentParser = parser.New(
 		parser.WithExtensions(inline.NewParser()),
 		parser.WithBlockParsers(util.Prioritized[parser.BlockParser](displayMathBlockParser{}, 550)),
 		parser.WithInlineParsers(
@@ -141,6 +144,9 @@ func postProcessFragment(src []byte, doc ast.Node, pc *fragmentContext) {
 
 type fragmentContext struct {
 	parser.Context
+	src               []byte
+	forwardRefs       parser.Context
+	forwardRefsReady  bool
 	tableCells        int
 	referenceBytes    int
 	heal              bool
@@ -158,11 +164,30 @@ type fragmentContext struct {
 }
 
 func newFragmentContext(src []byte, heal bool) *fragmentContext {
-	fc := &fragmentContext{Context: parser.NewContext(), heal: heal}
+	fc := &fragmentContext{Context: parser.NewContext(), src: src, heal: heal}
 	if heal && !endsWithBlankLine(src) {
 		fc.frontier = len(bytes.TrimRight(src, " \t\n"))
 	}
 	return fc
+}
+
+func (pc *fragmentContext) hasDefinedRef(label string) bool {
+	if _, ok := pc.Context.LinkDefinition(label); ok {
+		return true
+	}
+	if !pc.forwardRefsReady {
+		pc.forwardRefsReady = true
+		if len(pc.src) > 0 {
+			sub := newFragmentContext(pc.src, pc.heal)
+			_ = refScanParser.Parse(pc.src, parser.WithContext(sub))
+			pc.forwardRefs = sub.Context
+		}
+	}
+	if pc.forwardRefs == nil {
+		return false
+	}
+	_, ok := pc.forwardRefs.LinkDefinition(label)
+	return ok
 }
 
 func (pc *fragmentContext) SetOpenedBlocks(blocks []parser.Block) {

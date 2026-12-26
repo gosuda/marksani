@@ -87,6 +87,7 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$AB [x](y)$", []string{"AB [x](y)"}},
 		{"$AB/x f[x](y)$", []string{"AB/x f[x](y)"}},
 		{"$AB/x [z](y)$", []string{"AB/x [z](y)"}},
+		{"$AB a/bc [x](y)$", []string{"AB a/bc [x](y)"}},
 		{"$AB, f[x](y)$", []string{"AB, f[x](y)"}},
 		{"$AB, [x](y)$", []string{"AB, [x](y)"}},
 		{"$AB: [x](y)$", []string{"AB: [x](y)"}},
@@ -105,6 +106,16 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"Set $PATH for non-[POSIX](overview) ($\\alpha$).", []string{"\\alpha"}},
 		{"Check $HOME! See [guide](overview) ($\\alpha$).", []string{"\\alpha"}},
 		{"Cost $5($x$).", []string{"x"}},
+		{"Cost $5/item ($x$).", []string{"x"}},
+		{"Cost $5/day ($x$).", []string{"x"}},
+		{"Set $HOME ($x$).", []string{"x"}},
+		{"Set $HOME: [guide](overview) ($x$).", []string{"x"}},
+		{"Set $HOME: [guide](overview) ($\\alpha$).", []string{"\\alpha"}},
+		{"Set $PATH: see /usr/bin [guide](overview) ($\\alpha$).", []string{"\\alpha"}},
+		{"Set $PATH: /usr/bin [guide](overview) ($x$).", []string{"x"}},
+		{"参考 $HOME: 详见[指南](guide.md) ($x$)。", []string{"x"}},
+		{"参考 $HOME: 详见[指南](overview) ($x$)。", []string{"x"}},
+		{"参考 $HOME：详见[指南](overview)（$x$）。", []string{"x"}},
 		{"$\\sqrt[3]{8}$\n\n[3]: /notes", []string{"\\sqrt[3]{8}"}},
 		{"$a[i][j](x)$\n\n[j]: /notes", []string{"a[i][j](x)"}},
 		{"$f[x](y)$ and [guide](https://example.org \"Run `setup` from bash$\")", []string{"f[x](y)"}},
@@ -186,11 +197,17 @@ func checkExtensionlessAndRejectedCloserCases(t *testing.T) {
 	for _, src := range []string{
 		"Check $HOME! [guide](overview)",
 		"Check $HOME! See [guide](overview)",
+		"Set $PATH: see /usr/bin [guide](overview).",
+		"Set $PATH: /usr/bin [guide](overview).",
+		"参考 $HOME: 详见[指南](overview)。",
+		"参考 $HOME：详见[指南](overview)。",
 		"Pay $5 via [guide](overview) + 1$.",
 	} {
 		checkLinkWithoutMath(t, src, "overview")
 	}
 	checkLinkWithoutMath(t, "Pay $5 via [guide][ref] + 1$.\n\n[ref]: /overview", "/overview")
+	checkLinkWithoutMath(t, "参考 $HOME: 详见[指南](guide.md)。", "guide.md")
+	checkLinkWithTrailingMath(t, "Set $HOME: [guide](overview) ($x$).", "overview", "x")
 	for _, tc := range []struct{ src, tex string }{
 		{"Set $HOME via [guide](overview) ($\\alpha$).", `\alpha`},
 		{"Set $HOME via [guide](overview)($x$).", "x"},
@@ -375,7 +392,7 @@ func TestEntityEscapeAndComparisonPreviewParity(t *testing.T) {
 		src, wantHTML, wantText string
 	}{
 		{"[cost $x&amp;y$](https://example.org)", "<p><a href=\"https://example.org\">cost $x&amp;y$</a></p>\n", "cost $x&y$"},
-		{"[cost $x\\$y$](https://example.org)", "<p><a href=\"https://example.org\">cost $x$y$</a></p>\n", "cost $x$y$"},
+		{"[cost $x\\$y$](https://example.org)", "<p><a href=\"https://example.org\">cost $x$y$</a></p>\n", "cost $x&y$"},
 		{"![cost $x&amp;y$](https://example.org)", "<p><img src=\"https://example.org\" alt=\"cost $x&amp;y$\"></p>\n", "cost $x&y$"},
 	} {
 		if got := marksani.Render([]byte(tc.src)); got != tc.wantHTML {
@@ -533,6 +550,7 @@ func TestTableLinkTitleAndHTMLBackticks(t *testing.T) {
 		"| <1`a> a|b` | tail |\n| --- | --- |\n",
 		"| <x:`> a|b` | tail |\n| --- | --- |\n",
 		"| [A](foo(bar \"`\") | [B](https://example.org \"`\") |\n| --- | --- |\n",
+		"| [A][`r] | [B][`s] |\n| --- | --- |\n\n[`r]: /a\n[`s]: /b\n",
 	} {
 		blocks := projectedBlocks(t, src, marksani.Table)
 		if len(blocks[0].Children[0].Children) != 2 {

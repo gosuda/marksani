@@ -435,8 +435,7 @@ func hasDefinedRef(raw []byte, fc *fragmentContext) bool {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return false
 	}
-	_, ok := fc.Context.LinkDefinition(util.ToLinkReference(raw))
-	return ok
+	return fc.hasDefinedRef(util.ToLinkReference(raw))
 }
 
 func hasClosedRefTail(buf []byte, labelStart, closeRel, from int, fc *fragmentContext) bool {

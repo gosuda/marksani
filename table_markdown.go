@@ -67,7 +67,7 @@ func scanCodeRanges(line []byte, offset int, tableRow bool, fc *fragmentContext)
 }
 
 func scanInlineRanges(line []byte, offsets []int, offset int, tableRow bool, fc *fragmentContext) inlineRangeScan {
-	if bytes.IndexByte(line, '`') < 0 && bytes.IndexByte(line, '[') < 0 {
+	if bytes.IndexByte(line, '`') < 0 && (tableRow || bytes.IndexByte(line, '[') < 0) {
 		return inlineRangeScan{}
 	}
 	s := codeScanner{line: line, offsets: offsets, offset: offset, tableRow: tableRow, fc: fc}
