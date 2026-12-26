@@ -664,6 +664,9 @@ func (s inlineMathScan) parseDigit(window []byte) ast.Node {
 }
 
 func (s inlineMathScan) finishClosedDigit(closeIdx int, body []byte) ast.Node {
+	if !withinInlineMathLimit(body) {
+		return nil
+	}
 	base := s.seg.Start
 	stop := base + closeIdx
 	hasOp := hasDigitMathOp(body)
@@ -678,6 +681,10 @@ func (s inlineMathScan) finishClosedDigit(closeIdx int, body []byte) ast.Node {
 	return newInlineMathNode(base, stop+1, base+1, stop)
 }
 
+func withinInlineMathLimit(body []byte) bool {
+	return len(body) > 0 && len(body) <= maxInlineMathBytes
+}
+
 func (s inlineMathScan) maybeRejectDigitCloser(base, stop int, body []byte, hasOp bool) {
 	if hasOp && validRejectedDigitBody(body) && !s.crossedRejectedLink(base, stop, amountBridge) {
 		s.fc.markInvalidDollar(stop)
@@ -685,7 +692,7 @@ func (s inlineMathScan) maybeRejectDigitCloser(base, stop int, body []byte, hasO
 }
 
 func validRejectedDigitBody(body []byte) bool {
-	return len(body) > 0 && len(body) <= maxInlineMathBytes && !numericProseBoundary(body)
+	return withinInlineMathLimit(body) && !numericProseBoundary(body)
 }
 
 func hasDigitMathOp(body []byte) bool {
@@ -700,14 +707,19 @@ func (s inlineMathScan) parseAlpha(window []byte) ast.Node {
 	if closeIdx := s.nextCloser(window); closeIdx >= 0 {
 		return s.finishClosedAlpha(closeIdx)
 	}
-	if s.beforeCode || s.fc.inProtectedLabel(s.parent, s.seg.Start) || s.hasOpenProseLink(s.seg.Start) {
+	trimmed, ok := openAlphaCandidate(s.content, s.seg.Start, s.fc)
+	if !ok || s.beforeCode || s.fc.inProtectedLabel(s.parent, s.seg.Start) || s.hasOpenProseLink(s.seg.Start) {
 		return nil
 	}
-	return healOpenAlphaMath(s.content, s.seg.Start, s.block, s.fc)
+	s.block.Advance(len(s.content))
+	return newInlineMathNode(s.seg.Start, s.seg.Start+len(s.content), s.seg.Start+1, s.seg.Start+1+len(trimmed))
 }
 
 func (s inlineMathScan) finishClosedAlpha(closeIdx int) ast.Node {
 	body := s.content[1:closeIdx]
+	if !withinInlineMathLimit(body) {
+		return nil
+	}
 	base := s.seg.Start
 	stop := base + closeIdx
 	if !spaceBefore(s.content, closeIdx) && !currencySafeAfter(s.content, closeIdx) {
@@ -781,11 +793,12 @@ func findMatchingTrailingNoteStart(prefix []byte, opener string) int {
 	if opener == "（" {
 		closer = "）"
 	}
+	escaped := escapedBytes(prefix)
 	depth := 1
 	for i := len(prefix); i > 0; {
 		r, size := utf8.DecodeLastRune(prefix[:i])
 		i -= size
-		if size == 1 && oddBackslashesBefore(prefix, i) {
+		if size == 1 && escaped[i] {
 			continue
 		}
 		depth += noteRuneDepthDelta(string(r), opener, closer)
@@ -865,16 +878,15 @@ func isBlankOrProseDash(rest []byte) bool {
 	}
 }
 
-func healOpenAlphaMath(content []byte, base int, block text.Reader, fc *fragmentContext) ast.Node {
+func openAlphaCandidate(content []byte, base int, fc *fragmentContext) ([]byte, bool) {
 	if !fc.heal || fc.frontier <= 0 {
-		return nil
+		return nil, false
 	}
 	trimmed := bytes.TrimRight(content[1:], " \t")
 	if !validOpenAlphaBody(trimmed) || base+1+len(trimmed) != fc.frontier {
-		return nil
+		return nil, false
 	}
-	block.Advance(len(content))
-	return newInlineMathNode(base, base+len(content), base+1, base+1+len(trimmed))
+	return trimmed, true
 }
 
 func validOpenAlphaBody(trimmed []byte) bool {
@@ -1002,28 +1014,46 @@ func (s inlineMathScan) crossedPrefixedLink(base, stop int, spec bridgeSpec, all
 		if r[0] <= base || r[1] > stop {
 			continue
 		}
-		linkSpec := spec
-		linkSpec.proseLink = s.isProseStyledLink(r, stop)
-		prefix := s.src[base+1 : r[0]]
-		attached := isAttachedLinkStart(s.src, r[0])
-		if attached && !canAttachCJKLink(prefix, linkSpec) {
-			continue
-		}
-		open := (allowPunctOnly || endsAtFormulaIntro(s.src[r[1]:stop])) && !attached
-		if hasTokenProseBridge(prefix, linkSpec, open) {
+		if s.matchesPrefixedLink(r, stop, s.src[base+1:r[0]], spec, allowPunctOnly) {
 			return true
 		}
 	}
 	return false
 }
 
+func (s inlineMathScan) matchesPrefixedLink(r [2]int, stop int, prefix []byte, spec bridgeSpec, allowPunctOnly bool) bool {
+	attached := isAttachedLinkStart(s.src, r[0])
+	if !hasPrefixedLinkLead(prefix, spec, attached) {
+		return false
+	}
+	linkSpec := spec
+	linkSpec.proseLink = s.isProseStyledLink(r, stop)
+	if attached && !canAttachCJKLink(prefix, linkSpec) {
+		return false
+	}
+	open := !attached && (allowPunctOnly || endsAtFormulaIntro(s.src[r[1]:stop]))
+	return hasTokenProseBridge(prefix, linkSpec, open)
+}
+
+func hasPrefixedLinkLead(prefix []byte, spec bridgeSpec, attached bool) bool {
+	if attached && !endsWithCJKRune(prefix) {
+		return false
+	}
+	n := spec.leadFn(prefix)
+	return n > 0 && n < len(prefix)
+}
+
 func (s inlineMathScan) isProseStyledLink(link [2]int, stop int) bool {
+	if !s.hasProseLinkShape(link) {
+		return false
+	}
 	after := s.src[link[1]:stop]
 	hasCloser := stop < len(s.src) && s.src[stop] == '$'
 	nextFormula := hasCloser && s.startsSeparateClosedFormula(stop)
-	if !validProseLinkAfter(after, hasCloser, nextFormula) {
-		return false
-	}
+	return validProseLinkAfter(after, hasCloser, nextFormula)
+}
+
+func (s inlineMathScan) hasProseLinkShape(link [2]int) bool {
 	labelStart := link[0] + 1
 	if s.src[link[0]] == '!' {
 		labelStart++
@@ -1039,6 +1069,9 @@ func (s inlineMathScan) isProseStyledLink(link [2]int, stop int) bool {
 }
 
 func (s inlineMathScan) startsSeparateClosedFormula(stop int) bool {
+	if s.fc.isInvalidDollar(stop) {
+		return false
+	}
 	rel := stop - s.seg.Start
 	end := min(len(s.content), s.scanLen)
 	if rel < 0 || rel >= end {
@@ -1048,29 +1081,77 @@ func (s inlineMathScan) startsSeparateClosedFormula(stop int) bool {
 	if stop > 0 {
 		before, _ = utf8.DecodeLastRune(s.src[:stop])
 	}
-	return hasClosedInlineFormulaAt(s.content[rel:end], before)
+	return s.hasClosedInlineFormulaAt(stop, s.content[rel:end], before)
 }
 
-func hasClosedInlineFormulaAt(tail []byte, before rune) bool {
-	if len(tail) < 3 || tail[1] == '$' {
-		return false
-	}
-	first, ok := eligibleDollarFirst(tail, before)
+func (s inlineMathScan) hasClosedInlineFormulaAt(stop int, tail []byte, before rune) bool {
+	first, ok := validLookaheadOpen(tail, before)
 	if !ok {
 		return false
 	}
-	closeIdx := nextFormulaCloser(tail)
+	closeIdx := s.nextFormulaCloser(stop, tail)
 	if closeIdx < 2 || !validClosedInlineBody(tail, closeIdx, tail[1:closeIdx]) {
 		return false
 	}
-	body := tail[1:closeIdx]
+	if s.crossedLookaheadLink(stop, stop+closeIdx) {
+		return false
+	}
+	return validLookaheadBody(first, tail[1:closeIdx])
+}
+
+func validLookaheadOpen(tail []byte, before rune) (rune, bool) {
+	if len(tail) < 3 || tail[1] == '$' {
+		return 0, false
+	}
+	first, ok := eligibleDollarFirst(tail, before)
+	if !ok || isFormulaSepStart(first, tail[1:]) {
+		return 0, false
+	}
+	return first, true
+}
+
+func isFormulaSepStart(first rune, body []byte) bool {
+	if first == '.' {
+		return len(body) < 2 || !isASCIIDigit(body[1])
+	}
+	return strings.ContainsRune(")},;:?!、，。；：？！）】》」』”’", first)
+}
+
+func (s inlineMathScan) crossedLookaheadLink(base, stop int) bool {
+	if s.crossedProseLinkTail(base, stop) {
+		return true
+	}
+	for _, r := range s.ranges.links {
+		if r[0] <= base || r[0] >= stop {
+			continue
+		}
+		if s.blocksLookaheadLink(r, stop) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s inlineMathScan) blocksLookaheadLink(r [2]int, stop int) bool {
+	if r[1] > stop {
+		return s.hasProseTailAt(r[1]) || s.hasProseLinkShape(r)
+	}
+	return !isAttachedLinkStart(s.src, r[0]) && s.hasProseLinkShape(r)
+}
+
+func (s inlineMathScan) hasProseTailAt(end int) bool {
+	tail, ok := s.linkTailEndingAt(end)
+	return ok && s.isProseTailSpan(tail)
+}
+
+func validLookaheadBody(first rune, body []byte) bool {
 	if !hasLetterOrDigit(body) {
 		return false
 	}
 	if unicode.IsDigit(first) {
 		return hasDigitMathOp(body) && !numericProseBoundary(body)
 	}
-	return !isShellVariable(body)
+	return !isShellVariable(body) && !hasShellFormulaIntroBridge(body)
 }
 
 func hasLetterOrDigit(body []byte) bool {
@@ -1084,17 +1165,30 @@ func hasLetterOrDigit(body []byte) bool {
 	return false
 }
 
-func nextFormulaCloser(tail []byte) int {
+func (s inlineMathScan) nextFormulaCloser(base int, tail []byte) int {
 	limit := min(len(tail), maxInlineMathBytes+2)
 	for i := 1; i < limit; i++ {
-		switch tail[i] {
-		case '\\':
-			i++
-		case '$':
+		if n := stepLookaheadSkip(tail, i); n > 0 {
+			i += n
+			continue
+		}
+		if tail[i] == '$' && !inFollowingSpan(s.ranges.linkTails, base, base+i) {
 			return i
 		}
 	}
 	return -1
+}
+
+func stepLookaheadSkip(tail []byte, i int) int {
+	if tail[i] == '\\' {
+		return 1
+	}
+	if tail[i] == '<' {
+		if n := closedAutolinkLen(tail[i:]); n > 0 {
+			return n - 1
+		}
+	}
+	return 0
 }
 
 func validProseLinkAfter(after []byte, hasCloser, nextFormula bool) bool {
@@ -1471,11 +1565,12 @@ func endsAtOpenGroup(tail []byte) bool {
 
 func isRightOpenInterval(tail []byte) bool {
 	prefix := tail[:len(tail)-1]
+	escaped := escapedBytes(prefix)
 	closedRight := closedBracketEnds(prefix)
 	depth := 0
 	sawSep := false
 	for i := len(prefix) - 1; i >= 0; i-- {
-		if oddBackslashesBefore(prefix, i) {
+		if escaped[i] {
 			continue
 		}
 		if closedRight[i] {
@@ -1488,6 +1583,20 @@ func isRightOpenInterval(tail []byte) bool {
 		}
 	}
 	return false
+}
+
+func escapedBytes(data []byte) []bool {
+	escaped := make([]bool, len(data))
+	for i := 0; i < len(data); i++ {
+		if data[i] != '\\' {
+			continue
+		}
+		if i+1 < len(data) {
+			escaped[i+1] = true
+		}
+		i++
+	}
+	return escaped
 }
 
 func closedBracketEnds(data []byte) []bool {

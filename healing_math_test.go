@@ -69,6 +69,15 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$x+$y+$z$", []string{"z"}},
 		{"Set $HOME to $5 and $x$", []string{"x"}},
 		{"$AB: 数量(件数)$`price$`", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$[guide](overview \"price$\")", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$[price$](https://example.org)", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$[price$](overview)", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$[guide](https://example.org)$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"$AB: 数量(件数)$[指南](overview)$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"$AB: 数量(件数)$<https://example.org/?q=price$>", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$、其中$\\alpha$", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$、其中：$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"($AB: 数量(件数)$)其中：$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
 		{"Set $HOME for 1920×1080 output ($x$).", []string{"x"}},
 		{"Pay $5 [guide](https://example.org \"Run `setup` from bash$\")", nil},
 		{"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\") ($x$)", []string{"x"}},
@@ -323,6 +332,7 @@ func checkExtensionlessAndRejectedCloserCases(t *testing.T) {
 		{"设置 $HOME: 见[指南](overview)(可选)$x$。", "x"},
 		{"设置 $HOME: 见[指南](overview)(可选)$\\alpha$。", `\alpha`},
 		{"设置 $HOME: 见[指南](overview)(optional)$x$。", "x"},
+		{"$AB: 数量(件数)$[guide](overview \"price$\")", "AB: 数量(件数)"},
 	} {
 		checkLinkWithTrailingMath(t, tc.src, "overview", tc.tex)
 	}
@@ -709,5 +719,18 @@ func TestTableUnclosedHTMLTerminatorsStayLinear(t *testing.T) {
 		if !strings.HasPrefix(marksani.Preview([]byte(src)), "<table>") {
 			t.Fatalf("Preview lost table")
 		}
+	}
+}
+
+func TestMathIntervalAndNoteEscapesStayLinear(t *testing.T) {
+	for _, src := range []string{
+		"$A[a](u)" + strings.Repeat(`\`, 32768) + "[$",
+		"$AB: 见[指南](overview) " + strings.Repeat(`\`, 32768) + "[$",
+		"$AB: 见[指南](overview) " + strings.Repeat(`\`, 3800) + "[$",
+		"设置 $HOME: 见指南(" + strings.Repeat(`\`, 32768) + ")$x$",
+		"设置 $HOME: 见指南(" + strings.Repeat(`\`, 3800) + ")$x$",
+	} {
+		_ = marksani.Render([]byte(src))
+		_ = marksani.Preview([]byte(src))
 	}
 }
