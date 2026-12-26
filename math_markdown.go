@@ -35,6 +35,7 @@ type bridgeSpec struct {
 	explicitStop bool
 	cjkStop      bool
 	proseLink    bool
+	introBridge  bool
 }
 
 type displayMathNode struct {
@@ -713,25 +714,109 @@ func (s inlineMathScan) finishClosedAlpha(closeIdx int) ast.Node {
 		s.maybeRejectAlphaCloser(base, stop, body)
 		return nil
 	}
-	if s.crossedClosedProseLink(base, stop) || !validClosedAlphaBody(s.content, closeIdx, body) {
+	if s.crossedClosedProseLink(base, stop) || !s.validClosedAlpha(closeIdx, stop, body) {
 		return nil
 	}
 	s.block.Advance(closeIdx + 1)
 	return newInlineMathNode(base, stop+1, base+1, stop)
 }
 
-func validClosedAlphaBody(content []byte, closeIdx int, body []byte) bool {
-	if !validClosedInlineBody(content, closeIdx, body) || isShellVariable(body) {
+func (s inlineMathScan) validClosedAlpha(closeIdx, stop int, body []byte) bool {
+	if !validClosedInlineBody(s.content, closeIdx, body) || isShellVariable(body) || hasShellFormulaIntroBridge(body) {
 		return false
 	}
-	return !hasShellFormulaIntroBridge(body)
+	return !hasShellTrailingCJKNote(body) || !s.startsSeparateClosedFormula(stop)
 }
 
 func (s inlineMathScan) maybeRejectAlphaCloser(base, stop int, body []byte) {
-	if s.crossedRejectedLink(base, stop, shellBridge) || hasShellFormulaIntroBridge(body) {
+	if len(body) > maxInlineMathBytes || s.crossedRejectedLink(base, stop, shellBridge) {
+		return
+	}
+	if hasShellFormulaIntroBridge(body) || hasShellTrailingCJKNote(body) {
 		return
 	}
 	s.fc.markInvalidDollar(stop)
+}
+
+func hasShellTrailingCJKNote(body []byte) bool {
+	prefix, inner, ok := splitTrailingParenNote(body)
+	if !ok || !hasCJKPair(inner) || !isClosedGroupProseSafe(inner, true) {
+		return false
+	}
+	n := shellBridge.leadFn(prefix)
+	if n == 0 || n >= len(prefix) {
+		return false
+	}
+	return validShellCJKNoteTail(prefix[n:])
+}
+
+func splitTrailingParenNote(body []byte) ([]byte, []byte, bool) {
+	if len(body) < 4 {
+		return nil, nil, false
+	}
+	opener, closerLen, ok := trailingNoteOpener(body)
+	if !ok {
+		return nil, nil, false
+	}
+	openPos := findMatchingTrailingNoteStart(body[:len(body)-closerLen], opener)
+	if openPos <= 0 {
+		return nil, nil, false
+	}
+	prefix := bytes.TrimRight(body[:openPos], " \t")
+	return prefix, body[openPos+len(opener) : len(body)-closerLen], len(prefix) > 0
+}
+
+func trailingNoteOpener(body []byte) (string, int, bool) {
+	if body[len(body)-1] == ')' && !oddBackslashesBefore(body, len(body)-1) {
+		return "(", 1, true
+	}
+	if r, size := utf8.DecodeLastRune(body); r == '）' {
+		return "（", size, true
+	}
+	return "", 0, false
+}
+
+func findMatchingTrailingNoteStart(prefix []byte, opener string) int {
+	closer := ")"
+	if opener == "（" {
+		closer = "）"
+	}
+	depth := 1
+	for i := len(prefix); i > 0; {
+		r, size := utf8.DecodeLastRune(prefix[:i])
+		i -= size
+		if size == 1 && oddBackslashesBefore(prefix, i) {
+			continue
+		}
+		depth += noteRuneDepthDelta(string(r), opener, closer)
+		if depth == 0 {
+			return i
+		}
+	}
+	return -1
+}
+
+func noteRuneDepthDelta(ch, opener, closer string) int {
+	switch ch {
+	case closer:
+		return 1
+	case opener:
+		return -1
+	default:
+		return 0
+	}
+}
+
+func validShellCJKNoteTail(tail []byte) bool {
+	spec := shellBridge
+	spec.explicitStop = !isHTMLSpace(tail[0])
+	spec.cjkStop = allowsSingleCJKCue(tail, true)
+	spec.introBridge = true
+	rest, ok := trimBridgeStart(tail)
+	if !ok || !isBridgeSafe(rest, spec) {
+		return false
+	}
+	return hasCJKPair(rest) || hasExplicitCJKCue(rest, spec.cjkStop)
 }
 
 func hasShellFormulaIntroBridge(body []byte) bool {
@@ -759,6 +844,7 @@ func validShellIntroTail(tail []byte) bool {
 	spec := shellBridge
 	spec.explicitStop = !isHTMLSpace(tail[0])
 	spec.cjkStop = allowsSingleCJKCue(tail, false)
+	spec.introBridge = true
 	rest, ok := trimBridgeStart(tail)
 	if !ok || !isBridgeSafe(rest, spec) {
 		return false
@@ -1027,25 +1113,27 @@ func isMathGroupSuffix(after []byte, leadsToFormula bool) bool {
 }
 
 func consumeClosedGroups(data []byte, leadsToFormula bool) ([]byte, bool) {
+	if len(data) == 0 || (data[0] != '(' && data[0] != '[') {
+		return data, false
+	}
+	ends := indexClosedGroups(data)
 	allProse := true
 	consumed := false
-	for len(data) > 0 && (data[0] == '(' || data[0] == '[') {
-		end, ok := closedGroupEnd(data, matchingGroupCloser(data[0]))
-		if !ok {
-			break
-		}
-		allProse = allProse && isProseAnnotationGroup(data[1:end-1], leadsToFormula)
-		data = bytes.TrimLeft(data[end:], " \t")
+	pos := 0
+	for pos < len(data) && ends[pos] > 0 {
+		end := ends[pos]
+		allProse = allProse && isProseAnnotationGroup(data[pos+1:end-1], leadsToFormula)
+		pos = skipHorizontalSpace(data, end)
 		consumed = true
 	}
-	return data, consumed && allProse
+	return data[pos:], consumed && allProse
 }
 
-func matchingGroupCloser(opener byte) byte {
-	if opener == '[' {
-		return ']'
+func skipHorizontalSpace(data []byte, pos int) int {
+	for pos < len(data) && (data[pos] == ' ' || data[pos] == '\t') {
+		pos++
 	}
-	return ')'
+	return pos
 }
 
 func isProseAnnotationGroup(inner []byte, leadsToFormula bool) bool {
@@ -1055,31 +1143,39 @@ func isProseAnnotationGroup(inner []byte, leadsToFormula bool) bool {
 	return leadsToFormula && hasNonMathProseWord(inner) && isClosedGroupProseSafe(inner, true)
 }
 
-func closedGroupEnd(data []byte, closer byte) (int, bool) {
-	opener := data[0]
-	depth := 0
+func indexClosedGroups(data []byte) []int {
+	ends := make([]int, len(data))
+	var parens, brackets []int
 	for i := 0; i < len(data); i++ {
 		if data[i] == '\\' {
 			i++
 			continue
 		}
-		depth += groupDepthDelta(data[i], opener, closer)
-		if depth == 0 {
-			return i + 1, true
-		}
+		stepGroupStacks(data[i], i, &parens, &brackets, ends)
 	}
-	return 0, false
+	return ends
 }
 
-func groupDepthDelta(b, opener, closer byte) int {
+func stepGroupStacks(b byte, pos int, parens, brackets *[]int, ends []int) {
 	switch b {
-	case opener:
-		return 1
-	case closer:
-		return -1
-	default:
-		return 0
+	case '(':
+		*parens = append(*parens, pos)
+	case ')':
+		popGroupStack(parens, pos+1, ends)
+	case '[':
+		*brackets = append(*brackets, pos)
+	case ']':
+		popGroupStack(brackets, pos+1, ends)
 	}
+}
+
+func popGroupStack(stack *[]int, stop int, ends []int) {
+	n := len(*stack)
+	if n == 0 {
+		return
+	}
+	ends[(*stack)[n-1]] = stop
+	*stack = (*stack)[:n-1]
 }
 
 func endsAtFormulaIntro(tail []byte) bool {
@@ -1153,23 +1249,23 @@ func isPostLinkProseSafe(after []byte, leadsToFormula bool) bool {
 	if bytes.Contains(after, []byte(":=")) || hasUnicodeMathSymbol(after) {
 		return false
 	}
+	var ends []int
+	if bytes.ContainsAny(after, "([") {
+		ends = indexClosedGroups(after)
+	}
 	for i := 0; i < len(after); i++ {
-		next, ok := stepPostLinkItem(after, i, leadsToFormula)
-		if !ok {
+		if len(ends) > 0 && ends[i] > 0 {
+			if !isClosedGroupProseSafe(after[i+1:ends[i]-1], leadsToFormula) {
+				return false
+			}
+			i = ends[i] - 1
+			continue
+		}
+		if !isPostLinkByteSafe(after, i, leadsToFormula) {
 			return false
 		}
-		i = next
 	}
 	return true
-}
-
-func stepPostLinkItem(after []byte, i int, leadsToFormula bool) (int, bool) {
-	if (after[i] == '(' || after[i] == '[') && !oddBackslashesBefore(after, i) {
-		if end, ok := closedGroupEnd(after[i:], matchingGroupCloser(after[i])); ok {
-			return i + end - 1, isClosedGroupProseSafe(after[i+1:i+end-1], leadsToFormula)
-		}
-	}
-	return i, isPostLinkByteSafe(after, i, leadsToFormula)
 }
 
 func isPostLinkByteSafe(data []byte, i int, leadsToFormula bool) bool {
@@ -1278,7 +1374,10 @@ func isProseAlphaDigitHyphen(data, left []byte, from int) bool {
 }
 
 func isDifferentialPair(left, right []byte) bool {
-	return isDifferentialToken(left) && isDifferentialToken(right)
+	if isDifferentialToken(left) {
+		return isDifferentialToken(right) || len(right) == 1
+	}
+	return len(left) == 1 && isDifferentialToken(right)
 }
 
 func isDifferentialToken(word []byte) bool {
@@ -1356,13 +1455,19 @@ func endsAtOpenGroup(tail []byte) bool {
 }
 
 func isRightOpenInterval(tail []byte) bool {
+	prefix := tail[:len(tail)-1]
+	closedRight := closedBracketEnds(prefix)
 	depth := 0
 	sawSep := false
-	for i := len(tail) - 2; i >= 0; i-- {
-		if oddBackslashesBefore(tail, i) {
+	for i := len(prefix) - 1; i >= 0; i-- {
+		if oddBackslashesBefore(prefix, i) {
 			continue
 		}
-		done, ok := stepIntervalScan(tail[i], &depth, &sawSep)
+		if closedRight[i] {
+			depth++
+			continue
+		}
+		done, ok := stepIntervalScan(prefix, i, &depth, &sawSep)
 		if done {
 			return ok
 		}
@@ -1370,23 +1475,57 @@ func isRightOpenInterval(tail []byte) bool {
 	return false
 }
 
-func stepIntervalScan(b byte, depth *int, sawSep *bool) (bool, bool) {
-	switch b {
+func closedBracketEnds(data []byte) []bool {
+	closed := make([]bool, len(data))
+	openCount := 0
+	for i := 0; i < len(data); i++ {
+		if data[i] == '\\' {
+			i++
+			continue
+		}
+		switch data[i] {
+		case '[':
+			openCount++
+		case ']':
+			if openCount > 0 {
+				closed[i] = true
+				openCount--
+			}
+		}
+	}
+	return closed
+}
+
+func stepIntervalScan(prefix []byte, idx int, depth *int, sawSep *bool) (bool, bool) {
+	switch prefix[idx] {
 	case ')', '}':
 		*depth++
 	case '(', '{':
-		if *depth == 0 {
-			return true, false
-		}
-		*depth--
+		return stepIntervalGroupOpen(depth)
+	case '[', ']':
+		return stepIntervalBracket(prefix, idx, depth, *sawSep)
 	case ',', ';':
 		*sawSep = *sawSep || *depth == 0
-	case '[', ']':
-		if *depth == 0 {
-			return true, *sawSep
-		}
 	}
 	return false, false
+}
+
+func stepIntervalGroupOpen(depth *int) (bool, bool) {
+	if *depth == 0 {
+		return true, false
+	}
+	*depth--
+	return false, false
+}
+
+func stepIntervalBracket(prefix []byte, idx int, depth *int, sawSep bool) (bool, bool) {
+	if *depth > 0 {
+		if prefix[idx] == '[' {
+			*depth--
+		}
+		return false, false
+	}
+	return true, sawSep && !hasNonMathProseWord(prefix[idx+1:])
 }
 
 func hasTokenProseBridge(prefix []byte, spec bridgeSpec, allowPunctOnly bool) bool {
@@ -1474,6 +1613,9 @@ func isDisallowedBridgeByte(rest []byte, i int, spec bridgeSpec) bool {
 		return false
 	}
 	if hasLetterBefore(rest, i) && hasLetterOrEndAfter(rest, i) {
+		return false
+	}
+	if spec.introBridge && isProseWordHyphen(rest, i, true) {
 		return false
 	}
 	return !isHyphenInPath(rest, i, spec)
@@ -1821,11 +1963,11 @@ func numericProseBoundary(body []byte) bool {
 		return hasNumericQuoteBridge(body[:len(body)-1])
 	}
 	r, _ := utf8.DecodeLastRune(body)
-	return r == ':' || r == '：' || endsAtOpenGroup(body) || unicode.Is(unicode.Pi, r)
+	return r == ':' || endsAtFormulaIntro(body)
 }
 
 func hasNumericQuoteBridge(before []byte) bool {
-	spec := bridgeSpec{leadFn: leadingAmountUnitLen}
+	spec := bridgeSpec{leadFn: leadingAmountUnitLen, introBridge: true}
 	if hasTokenProseBridge(before, spec, false) {
 		return true
 	}
