@@ -92,6 +92,10 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$AB: 甲[idx](val) - 1$", []string{"AB: 甲[idx](val) - 1"}},
 		{"$AB: 甲[idx](val) - (x + 1)$", []string{"AB: 甲[idx](val) - (x + 1)"}},
 		{"$AB: 甲[idx](val)(x-y)$", []string{"AB: 甲[idx](val)(x-y)"}},
+		{"$AB: 甲[idx](val) (x-y)$", []string{"AB: 甲[idx](val) (x-y)"}},
+		{"$AB: 甲[idx](val)(x)$", []string{"AB: 甲[idx](val)(x)"}},
+		{"$AB: 甲[idx](val)[k]$", []string{"AB: 甲[idx](val)[k]"}},
+		{"$AB: 甲[idx](val) (dx-dy)$", []string{"AB: 甲[idx](val) (dx-dy)"}},
 		{"$2+f[x](y)$", []string{"2+f[x](y)"}},
 		{"$2 + f[x](y)$", []string{"2 + f[x](y)"}},
 		{"$2 f[x](y)^2$", []string{"2 f[x](y)^2"}},
@@ -151,6 +155,15 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"设置 $HOME: 见[指南](overview) - ($\\alpha$)。", []string{"\\alpha"}},
 		{"设置 $HOME: 见[指南](overview) -- ($x$)。", []string{"x"}},
 		{"设置 $HOME: 见[指南](overview) non-default ($\\alpha$)。", []string{"\\alpha"}},
+		{"设置 $HOME: 见[指南](overview) for non-default values like \"$x$\"。", []string{"x"}},
+		{"设置 $HOME: 见[指南](overview) for non-default values like \"$\\alpha$\"。", []string{"\\alpha"}},
+		{"设置 $HOME: 见[指南](overview) non-default '$x$'。", []string{"x"}},
+		{"设置 $HOME: 见[指南](overview) UTF-8 \"$x$\"。", []string{"x"}},
+		{"Set $HOME via [guide](overview) for non-default values like \"$x$\".", []string{"x"}},
+		{"Set $HOME ($\\alpha$).", []string{"\\alpha"}},
+		{"Set $HOME for non-default values like \"$x$\".", []string{"x"}},
+		{"Set $HOME for non-default values like \"$\\alpha$\".", []string{"\\alpha"}},
+		{"Cost $5/day for non-default values like \"$x$\".", []string{"x"}},
 		{"设置 $HOME: 见[指南](overview) 按 ` 键 ($\\alpha$)。", []string{"\\alpha"}},
 		{"设置 $HOME，见[指南](overview) ($x$)。", []string{"x"}},
 		{"设置 $HOME，见[指南](overview)（$x$）。", []string{"x"}},
@@ -266,6 +279,9 @@ func checkExtensionlessAndRejectedCloserCases(t *testing.T) {
 		{"Set $PATH: see docs/setup [guide](overview) ($x$).", "x"},
 		{"设置 $HOME，见[指南](overview) ($x$)。", "x"},
 		{"设置 $HOME: 见[指南](overview) - ($\\alpha$)。", `\alpha`},
+		{"Set $HOME via [guide](overview) for non-default values like \"$x$\".", "x"},
+		{"设置 $HOME: 见[指南](overview) for non-default values like \"$x$\"。", "x"},
+		{"设置 $HOME: 见[指南](overview) for non-default values like \"$\\alpha$\"。", `\alpha`},
 	} {
 		checkLinkWithTrailingMath(t, tc.src, "overview", tc.tex)
 	}
@@ -278,6 +294,8 @@ func checkExtensionlessAndRejectedCloserCases(t *testing.T) {
 		"Use $PATH: 甲[i](u.val)$per item",
 		"Use $PATH: 甲[idx](val)$per item",
 		"Use $AB: 甲[idx](val)^2$per item",
+		"Use $AB: 甲[idx](val)(x-y)$per item",
+		"Use $AB: 甲[idx](val)(x)$per item",
 		"Use $2 + f[i](x)$per item",
 	} {
 		if strings.Contains(marksani.Preview([]byte(src)), "math-inline") || strings.Contains(marksani.Render([]byte(src)), "math-inline") {
