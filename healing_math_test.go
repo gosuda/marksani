@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gosuda/marksani"
 	"github.com/gosuda/marksani/math"
@@ -68,6 +69,45 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$x+$5+$2+1$", []string{"2+1"}},
 		{"$x+$y+$z$", []string{"z"}},
 		{"Set $HOME to $5 and $x$", []string{"x"}},
+		{"$AB: 数量(件数)$`price$`", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$[guide](overview \"price$\")", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$[price$](https://example.org)", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$[price$](overview)", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$[guide](https://example.org)$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"$AB: 数量(件数)$[指南](overview)$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"$AB: 数量(件数)$<https://example.org/?q=price$>", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$、其中$\\alpha$", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$、其中：$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"($AB: 数量(件数)$)其中：$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"[$AB: 数量(件数)$] and [$\\alpha$]", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"[$AB: 数量(件数)$] and [$x^2$]", []string{"AB: 数量(件数)", "x^2"}},
+		{"$AB: 数量(件数)$<span title=\"price$\">", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$<span title=\"price$\">$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"$AB: 数量(件数)$+<span title=\"price$\">", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$+<span title=\"a\">b</span>+$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"$AB: 数量(件数)$<!-- price$ -->", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$<?pi price$ ?>", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$<![CDATA[price$]]>", []string{"AB: 数量(件数)"}},
+		{"$AB，$", []string{"AB，"}},
+		{"$AB；$", []string{"AB；"}},
+		{"$AB：$ and $\\alpha$", []string{"AB：", "\\alpha"}},
+		{"$AB: 数量，$", []string{"AB: 数量，"}},
+		{"设置 $HOME，$x$。", []string{"x"}},
+		{"设置 $HOME，$\\alpha$。", []string{"\\alpha"}},
+		{"[$AB: 数量(件数)$], [$\\alpha$]", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"\"$AB: 数量(件数)$\" and \"$\\alpha$\"", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"'$AB: 数量(件数)$' and '$\\alpha$'", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"*$AB: 数量(件数)$* and *$\\alpha$*", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"_$AB: 数量(件数)$_ and _$\\alpha$_", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"$AB: 数量(件数)$--see ($\\alpha$)", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"$AB: 数量(件数)$-see ($\\alpha$)", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"$AB: 数量(件数)$[注]：$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"$AB: 数量(件数)$[optional]($\\alpha$)", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$[![alt](img.png \"p$\")](https://example.org)$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"设置 $HOME: 见指南(可选)$[0,1]$。", []string{"[0,1]"}},
+		{"设置 $HOME: 见指南(可选)$-x$。", []string{"-x"}},
+		{"设置 $HOME: 见指南(可选)$|x|$。", []string{"|x|"}},
+		{"Set $HOME for 1920×1080 output ($x$).", []string{"x"}},
 		{"Pay $5 [guide](https://example.org \"Run `setup` from bash$\")", nil},
 		{"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\") ($x$)", []string{"x"}},
 		{"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\") and $x$", []string{"x"}},
@@ -92,6 +132,30 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$AB: 甲[idx](val) - 1$", []string{"AB: 甲[idx](val) - 1"}},
 		{"$AB: 甲[idx](val) - (x + 1)$", []string{"AB: 甲[idx](val) - (x + 1)"}},
 		{"$AB: 甲[idx](val)(x-y)$", []string{"AB: 甲[idx](val)(x-y)"}},
+		{"$AB: 甲[idx](val) (x-y)$", []string{"AB: 甲[idx](val) (x-y)"}},
+		{"$AB: 甲[idx](val)(x)$", []string{"AB: 甲[idx](val)(x)"}},
+		{"$AB: 甲[idx](val)[k]$", []string{"AB: 甲[idx](val)[k]"}},
+		{"$AB: 甲[idx](val) (x)$", []string{"AB: 甲[idx](val) (x)"}},
+		{"$AB: 甲[idx](val) [k]$", []string{"AB: 甲[idx](val) [k]"}},
+		{"$AB: 甲[idx](val) (dx-dy)$", []string{"AB: 甲[idx](val) (dx-dy)"}},
+		{"$AB: 甲[idx](val) (x-dx)$", []string{"AB: 甲[idx](val) (x-dx)"}},
+		{"$AB: 甲[idx](val) (offset-1)$", []string{"AB: 甲[idx](val) (offset-1)"}},
+		{"$AB: 甲[idx](val)(offset-1)$", []string{"AB: 甲[idx](val)(offset-1)"}},
+		{"$AB: 甲[idx](val) (max-min)$", []string{"AB: 甲[idx](val) (max-min)"}},
+		{"$AB: 甲[idx](val) offset-x$", []string{"AB: 甲[idx](val) offset-x"}},
+		{"$2 + 𝑓'$", []string{"2 + 𝑓'"}},
+		{"$2 + 𝑥'$", []string{"2 + 𝑥'"}},
+		{"$2 + x '$", []string{"2 + x '"}},
+		{"$2 + 𝑥 '$", []string{"2 + 𝑥 '"}},
+		{"$2 + 甲'$", []string{"2 + 甲'"}},
+		{"$AB '$", []string{"AB '"}},
+		{"$AB ∈ ]0,1[$", []string{"AB ∈ ]0,1["}},
+		{"$AB, ]0,1[$", []string{"AB, ]0,1["}},
+		{"$AB ∈ [0,1[$", []string{"AB ∈ [0,1["}},
+		{"$2 + ]0,1[$", []string{"2 + ]0,1["}},
+		{"$2 + ]lo,hi[$", []string{"2 + ]lo,hi["}},
+		{"$2 + [lo,hi[$", []string{"2 + [lo,hi["}},
+		{"$2 + 3，$", []string{"2 + 3，"}},
 		{"$2+f[x](y)$", []string{"2+f[x](y)"}},
 		{"$2 + f[x](y)$", []string{"2 + f[x](y)"}},
 		{"$2 f[x](y)^2$", []string{"2 f[x](y)^2"}},
@@ -151,6 +215,31 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"设置 $HOME: 见[指南](overview) - ($\\alpha$)。", []string{"\\alpha"}},
 		{"设置 $HOME: 见[指南](overview) -- ($x$)。", []string{"x"}},
 		{"设置 $HOME: 见[指南](overview) non-default ($\\alpha$)。", []string{"\\alpha"}},
+		{"设置 $HOME: 见[指南](overview) for non-default values like \"$x$\"。", []string{"x"}},
+		{"设置 $HOME: 见[指南](overview) for non-default values like \"$\\alpha$\"。", []string{"\\alpha"}},
+		{"设置 $HOME: 见[指南](overview) non-default '$x$'。", []string{"x"}},
+		{"设置 $HOME: 见[指南](overview) UTF-8 \"$x$\"。", []string{"x"}},
+		{"Set $HOME via [guide](overview) for non-default values like \"$x$\".", []string{"x"}},
+		{"Set $HOME ($\\alpha$).", []string{"\\alpha"}},
+		{"Set $HOME for non-default values like \"$x$\".", []string{"x"}},
+		{"Set $HOME for non-default values like \"$\\alpha$\".", []string{"\\alpha"}},
+		{"Cost $5/day for non-default values like \"$x$\".", []string{"x"}},
+		{"Cost $5/day for non-default values like '$x$'.", []string{"x"}},
+		{"设置 $HOME: 见[指南](overview)(可选)$x$。", []string{"x"}},
+		{"设置 $HOME: 见[指南](overview)(可选)$\\alpha$。", []string{"\\alpha"}},
+		{"设置 $HOME: 见[指南](overview) (可选) $x$。", []string{"x"}},
+		{"设置 $HOME: 见[指南](overview)(optional)$x$。", []string{"x"}},
+		{"设置 $HOME: 见[指南](overview)(optional) $x$。", []string{"x"}},
+		{"设置 $HOME: 见指南(可选)$x$。", []string{"x"}},
+		{"设置 $HOME: 见指南(可选)$\\alpha$。", []string{"\\alpha"}},
+		{"$AB: 数量(件数)$、$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"设置 $HOME: 见[指南](overview) for de-identified examples like \"$x$\"。", []string{"x"}},
+		{"Set $HOME for non-default values like '$x$'.", []string{"x"}},
+		{"Set $HOME for UTF-8 output like \"$x$\".", []string{"x"}},
+		{"Set $HOME: read [notes] first, then [$x$].", []string{"x"}},
+		{"Pay $5/day [note], then [$x$]", []string{"x"}},
+		{"费用 $5/day，$x$。", []string{"x"}},
+		{"The rate is $5/day for UTF-8 output like \"$x$\".", []string{"x"}},
 		{"设置 $HOME: 见[指南](overview) 按 ` 键 ($\\alpha$)。", []string{"\\alpha"}},
 		{"设置 $HOME，见[指南](overview) ($x$)。", []string{"x"}},
 		{"设置 $HOME，见[指南](overview)（$x$）。", []string{"x"}},
@@ -266,6 +355,13 @@ func checkExtensionlessAndRejectedCloserCases(t *testing.T) {
 		{"Set $PATH: see docs/setup [guide](overview) ($x$).", "x"},
 		{"设置 $HOME，见[指南](overview) ($x$)。", "x"},
 		{"设置 $HOME: 见[指南](overview) - ($\\alpha$)。", `\alpha`},
+		{"Set $HOME via [guide](overview) for non-default values like \"$x$\".", "x"},
+		{"设置 $HOME: 见[指南](overview) for non-default values like \"$x$\"。", "x"},
+		{"设置 $HOME: 见[指南](overview) for non-default values like \"$\\alpha$\"。", `\alpha`},
+		{"设置 $HOME: 见[指南](overview)(可选)$x$。", "x"},
+		{"设置 $HOME: 见[指南](overview)(可选)$\\alpha$。", `\alpha`},
+		{"设置 $HOME: 见[指南](overview)(optional)$x$。", "x"},
+		{"$AB: 数量(件数)$[guide](overview \"price$\")", "AB: 数量(件数)"},
 	} {
 		checkLinkWithTrailingMath(t, tc.src, "overview", tc.tex)
 	}
@@ -278,6 +374,9 @@ func checkExtensionlessAndRejectedCloserCases(t *testing.T) {
 		"Use $PATH: 甲[i](u.val)$per item",
 		"Use $PATH: 甲[idx](val)$per item",
 		"Use $AB: 甲[idx](val)^2$per item",
+		"Use $AB: 甲[idx](val)(x-y)$per item",
+		"Use $AB: 甲[idx](val) (offset-1)$per item",
+		"Use $AB: 甲[idx](val)(x)$per item",
 		"Use $2 + f[i](x)$per item",
 	} {
 		if strings.Contains(marksani.Preview([]byte(src)), "math-inline") || strings.Contains(marksani.Render([]byte(src)), "math-inline") {
@@ -649,5 +748,38 @@ func TestTableUnclosedHTMLTerminatorsStayLinear(t *testing.T) {
 		if !strings.HasPrefix(marksani.Preview([]byte(src)), "<table>") {
 			t.Fatalf("Preview lost table")
 		}
+	}
+}
+
+func TestMathIntervalAndNoteEscapesStayLinear(t *testing.T) {
+	codexRepro := strings.Repeat("[a]()", 3000) +
+		"$AB: 见" + strings.Repeat("[aa_](aa)", 400) + "$" +
+		strings.Repeat("[a]($)", 600) + "x$"
+	spacedLinks := strings.Repeat("[a]()", 2500) +
+		"$AB: " + strings.Repeat(" [aa_](aa)", 360) + "$" +
+		strings.Repeat("[a]($)", 600) + "x$"
+	codeBeforeMath := strings.Repeat("`c`", 4000) + strings.Repeat("$x+1$", 800)
+	start := time.Now()
+	for _, src := range []string{
+		"$A[a](u)" + strings.Repeat(`\`, 32768) + "[$",
+		"$AB: 见[指南](overview) " + strings.Repeat(`\`, 32768) + "[$",
+		"$AB: 见[指南](overview) " + strings.Repeat(`\`, 3800) + "[$",
+		"设置 $HOME: 见指南(" + strings.Repeat(`\`, 32768) + ")$x$",
+		"设置 $HOME: 见指南(" + strings.Repeat(`\`, 3800) + ")$x$",
+		codexRepro,
+		spacedLinks,
+		codeBeforeMath,
+		strings.Repeat("[`a`]()", 3000),
+		strings.Repeat("![a", 10000) + "]",
+		strings.Repeat("$AB: 数量(件数)$[ ", 1200),
+		strings.Repeat("$AB: 数量(件数)$[x+", 1000),
+		strings.Repeat("$AB: 数量(件数)$[x+\\", 800),
+		"$|x$ text | more",
+	} {
+		_ = marksani.Render([]byte(src))
+		_ = marksani.Preview([]byte(src))
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("linear math/link stress suite took %v, want <= 2s", elapsed)
 	}
 }

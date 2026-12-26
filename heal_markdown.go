@@ -158,22 +158,37 @@ type pendingOpen struct {
 }
 
 type pendingTail struct {
-	buf     []byte
-	offsets []int
+	buf        []byte
+	base       int
+	offsets    []int
+	linkClose  []int
+	imageClose []int
 }
 
 func (t pendingTail) relPos(pos int) (int, bool) {
 	if t.offsets == nil {
-		return pos, pos <= len(t.buf)
+		rel := pos - t.base
+		return rel, rel >= 0 && rel <= len(t.buf)
 	}
 	return slices.BinarySearch(t.offsets, pos)
 }
 
 func (t pendingTail) srcPos(idx int) int {
 	if t.offsets == nil {
-		return idx
+		return t.base + idx
 	}
 	return t.offsets[idx]
+}
+
+func (t pendingTail) closeAt(openRel int, isImage bool) (int, bool) {
+	closes := t.linkClose
+	if isImage {
+		closes = t.imageClose
+	}
+	if openRel < 0 || openRel >= len(closes) || closes[openRel] == 0 {
+		return 0, false
+	}
+	return closes[openRel], true
 }
 
 type delimRecord struct {
@@ -201,8 +216,8 @@ func nodeSource(node ast.Node) []text.Segment {
 	return nil
 }
 
-func segmentReachesFrontier(src []byte, seg text.Segment, frontier int) bool {
-	return frontier > 0 && len(bytes.TrimRight(src[:seg.Stop], " \t\n")) == frontier
+func segmentReachesFrontier(_ []byte, seg text.Segment, frontier int) bool {
+	return frontier > 0 && seg.Stop >= frontier
 }
 
 func blockReachesFrontier(parent ast.Node, src []byte, frontier int) bool {
@@ -341,25 +356,35 @@ func (pc *fragmentContext) inProtectedLabel(parent ast.Node, pos int) bool {
 }
 
 func (pc *fragmentContext) blockPendingTail(parent ast.Node, src []byte) pendingTail {
-	lines := nodeSource(parent)
-	if len(lines) <= 1 {
-		return pendingTail{buf: src[:pc.frontier]}
-	}
 	if cached, ok := pc.pendingTails[parent]; ok {
 		return cached
 	}
 	if pc.pendingTails == nil {
 		pc.pendingTails = make(map[ast.Node]pendingTail)
 	}
+	tail := buildPendingTail(nodeSource(parent), src, pc.frontier)
+	tail.linkClose, tail.imageClose = indexPendingBrackets(tail.buf, pc)
+	pc.pendingTails[parent] = tail
+	return tail
+}
+
+func buildPendingTail(lines []text.Segment, src []byte, frontier int) pendingTail {
+	if len(lines) == 0 {
+		return pendingTail{buf: src[:frontier]}
+	}
+	if contiguousSegments(lines) {
+		start := lines[0].Start
+		stop := max(start, min(frontier, lines[len(lines)-1].Stop))
+		return pendingTail{buf: src[start:stop], base: start}
+	}
 	var tail pendingTail
 	for _, seg := range lines {
-		hi := min(pc.frontier, seg.Stop)
+		hi := min(frontier, seg.Stop)
 		for i := seg.Start; i < hi; i++ {
 			tail.buf = append(tail.buf, src[i])
 			tail.offsets = append(tail.offsets, i)
 		}
 	}
-	pc.pendingTails[parent] = tail
 	return tail
 }
 
@@ -378,7 +403,7 @@ func openPendingLinkOrImage(parent ast.Node, line []byte, startPos int, block te
 	if isImage {
 		openLen = 2
 	}
-	closeBracket, closedLink, ok := inspectFrontierLinkTail(parent, block.Source(), startPos+openLen, isImage, fc)
+	closeBracket, closedLink, ok := inspectFrontierLinkTail(parent, block.Source(), startPos+openLen-1, isImage, fc)
 	if !ok {
 		if closedLink {
 			fc.protectClosedLabel(parent, closeBracket)
@@ -398,13 +423,13 @@ func openPendingLinkOrImage(parent ast.Node, line []byte, startPos int, block te
 	return marker
 }
 
-func inspectFrontierLinkTail(parent ast.Node, src []byte, from int, isImage bool, fc *fragmentContext) (int, bool, bool) {
+func inspectFrontierLinkTail(parent ast.Node, src []byte, bracketPos int, isImage bool, fc *fragmentContext) (int, bool, bool) {
 	tail := fc.blockPendingTail(parent, src)
-	relFrom, ok := tail.relPos(from)
+	openRel, ok := tail.relPos(bracketPos)
 	if !ok {
 		return 0, false, false
 	}
-	closeRel, ok := findPendingLabelClose(tail.buf, relFrom, len(tail.buf), isImage)
+	closeRel, ok := tail.closeAt(openRel, isImage)
 	if !ok {
 		return 0, false, false
 	}
@@ -412,7 +437,7 @@ func inspectFrontierLinkTail(parent ast.Node, src []byte, from int, isImage bool
 	if scanPendingDestination(tail.buf, closeRel+1, len(tail.buf)) {
 		return closeSrc, false, true
 	}
-	if hasClosedLinkTail(tail.buf, relFrom, closeRel, fc) {
+	if hasClosedLinkTail(tail.buf, openRel+1, closeRel, fc) {
 		return closeSrc, true, false
 	}
 	return 0, false, false
@@ -518,47 +543,60 @@ func hasEscapedPunct(src []byte, pos, limit int) bool {
 	return src[pos] == '\\' && pos+1 < limit && util.IsPunct(src[pos+1])
 }
 
-func findPendingLabelClose(src []byte, from, frontier int, isImage bool) (int, bool) {
-	if from >= frontier || bytes.IndexByte(src[from:frontier], ']') < 0 {
-		return 0, false
-	}
-	code := matchedBacktickRanges(src[from:frontier], from)
-	depth := 0
-	for i := from; i < frontier; i++ {
-		if end, inCode := insideCodeRange(code, i); inCode {
-			i = end - 1
-			continue
-		}
-		if hasEscapedPunct(src, i, frontier) {
-			i++
-			continue
-		}
-		var matched, abort bool
-		depth, matched, abort = stepLabelBracket(src[i], depth, isImage)
-		if abort {
-			return 0, false
-		}
-		if matched {
-			return i, true
-		}
-	}
-	return 0, false
+type bracketIndexer struct {
+	linkClose  []int
+	imageClose []int
+	imgStack   []int
+	linkOpen   int
 }
 
-func stepLabelBracket(b byte, depth int, isImage bool) (int, bool, bool) {
-	switch b {
-	case '[':
-		if !isImage {
-			return 0, false, true
-		}
-		return depth + 1, false, false
-	case ']':
-		if depth == 0 {
-			return 0, true, false
-		}
-		return depth - 1, false, false
+func indexPendingBrackets(buf []byte, fc *fragmentContext) ([]int, []int) {
+	if bytes.IndexByte(buf, ']') < 0 {
+		return nil, nil
 	}
-	return depth, false, false
+	code := scanCodeRanges(buf, 0, false, fc)
+	idx := bracketIndexer{
+		linkClose:  make([]int, len(buf)),
+		imageClose: make([]int, len(buf)),
+		linkOpen:   -1,
+	}
+	for i := 0; i < len(buf); i++ {
+		if end, skipped := skipCodeOrEscape(buf, code, i); skipped {
+			i = end
+			continue
+		}
+		idx.step(buf[i], i)
+	}
+	return idx.linkClose, idx.imageClose
+}
+
+func skipCodeOrEscape(buf []byte, code [][2]int, pos int) (int, bool) {
+	if buf[pos] == '`' {
+		if end, inCode := insideCodeRange(code, pos); inCode {
+			return end - 1, true
+		}
+	}
+	if hasEscapedPunct(buf, pos, len(buf)) {
+		return pos + 1, true
+	}
+	return pos, false
+}
+
+func (b *bracketIndexer) step(ch byte, pos int) {
+	switch ch {
+	case '[':
+		b.linkOpen = pos
+		b.imgStack = append(b.imgStack, pos)
+	case ']':
+		if b.linkOpen >= 0 {
+			b.linkClose[b.linkOpen] = pos
+			b.linkOpen = -1
+		}
+		if n := len(b.imgStack); n > 0 {
+			b.imageClose[b.imgStack[n-1]] = pos
+			b.imgStack = b.imgStack[:n-1]
+		}
+	}
 }
 
 func scanPendingDestination(src []byte, openParen, frontier int) bool {

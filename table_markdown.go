@@ -26,9 +26,11 @@ type bracketOpen struct {
 }
 
 type inlineRangeScan struct {
-	code      [][2]int
-	links     [][2]int
-	linkTails [][2]int
+	code         [][2]int
+	links        [][2]int
+	linksByStart [][2]int
+	linkTails    [][2]int
+	angles       [][2]int
 }
 
 const (
@@ -52,6 +54,7 @@ type codeScanner struct {
 	matched      [][2]int
 	links        [][2]int
 	linkTails    [][2]int
+	angles       [][2]int
 	nextCloser   [numCachedClosers]int
 	cellEnd      int
 	cellEndValid bool
@@ -74,18 +77,45 @@ func matchedBacktickRanges(line []byte, offset int) [][2]int {
 }
 
 func scanCodeRanges(line []byte, offset int, tableRow bool, fc *fragmentContext) [][2]int {
+	if bytes.IndexByte(line, '`') < 0 {
+		return nil
+	}
 	return scanInlineRanges(line, nil, offset, tableRow, fc).code
 }
 
 func scanInlineRanges(line []byte, offsets []int, offset int, tableRow bool, fc *fragmentContext) inlineRangeScan {
-	if bytes.IndexByte(line, '`') < 0 && (tableRow || bytes.IndexByte(line, '[') < 0) {
+	if !hasInlineRangeTrigger(line, tableRow) {
 		return inlineRangeScan{}
 	}
 	s := codeScanner{line: line, offsets: offsets, offset: offset, tableRow: tableRow, fc: fc}
 	for pos := 0; pos < len(line); {
 		pos = s.step(pos)
 	}
-	return inlineRangeScan{code: s.matched, links: s.links, linkTails: s.linkTails}
+	return inlineRangeScan{
+		code:         s.matched,
+		links:        s.links,
+		linksByStart: orderSpansByStart(s.links),
+		linkTails:    s.linkTails,
+		angles:       s.angles,
+	}
+}
+
+func hasInlineRangeTrigger(line []byte, tableRow bool) bool {
+	if bytes.IndexByte(line, '`') >= 0 {
+		return true
+	}
+	return !tableRow && bytes.ContainsAny(line, "[<")
+}
+
+func orderSpansByStart(spans [][2]int) [][2]int {
+	for i := 1; i < len(spans); i++ {
+		if spans[i][0] < spans[i-1][0] {
+			sorted := slices.Clone(spans)
+			slices.SortFunc(sorted, func(a, b [2]int) int { return a[0] - b[0] })
+			return sorted
+		}
+	}
+	return spans
 }
 
 func (s *codeScanner) srcSpan(start, end int) [2]int {
@@ -305,6 +335,9 @@ func (s *codeScanner) stepAngleSpan(pos int) int {
 		return pos + 1
 	}
 	if n := s.closedAngleSpanLen(pos, limit); n > 0 {
+		if !s.tableRow {
+			s.angles = append(s.angles, s.srcSpan(pos, pos+n))
+		}
 		return pos + n
 	}
 	return pos + 1
@@ -331,12 +364,29 @@ func (s *codeScanner) closedHTMLLen(pos, limit int) int {
 		return s.suffixSpanLen(pos, limit, 2, closerPI, "?>")
 	case '!':
 		return s.closedBangHTMLLen(pos, limit)
+	case '/':
+		return closedCloseTagLen(sub)
 	default:
 		if !isASCIIAlpha(sub[1]) {
 			return 0
 		}
 		return s.closedOpenTagLen(pos, limit)
 	}
+}
+
+func closedCloseTagLen(sub []byte) int {
+	if len(sub) < 4 || !isASCIIAlpha(sub[2]) {
+		return 0
+	}
+	i := 3
+	for i < len(sub) && isTagNameByte(sub[i]) {
+		i++
+	}
+	ws := skipInlineSpaces(sub, i, len(sub))
+	if ws < len(sub) && sub[ws] == '>' {
+		return ws + 1
+	}
+	return 0
 }
 
 func (s *codeScanner) indexBeforeLimit(slot, from, limit int, pat string) int {
@@ -521,25 +571,19 @@ func findNextBacktickRun(line []byte, from, width int) int {
 }
 
 func insideCodeRange(ranges [][2]int, pos int) (int, bool) {
-	for _, r := range ranges {
-		if pos < r[0] {
-			return 0, false
-		}
-		if pos < r[1] {
-			return r[1], true
-		}
+	idx := firstSpanEndAfter(ranges, pos)
+	if idx < len(ranges) && pos >= ranges[idx][0] {
+		return ranges[idx][1], true
 	}
 	return 0, false
 }
 
 func lastCodeEndBefore(ranges [][2]int, minIdx, pos int) int {
-	bound := minIdx
-	for _, r := range ranges {
-		if r[1] <= pos && r[1] > bound {
-			bound = r[1]
-		}
+	idx := firstSpanEndAfter(ranges, pos)
+	if idx > 0 && ranges[idx-1][1] > minIdx {
+		return ranges[idx-1][1]
 	}
-	return bound
+	return minIdx
 }
 
 func isStructuralPipe(src []byte, minIdx, pos int, code [][2]int) bool {
