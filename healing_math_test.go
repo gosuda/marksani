@@ -379,3 +379,22 @@ func TestTableHeaderMismatchAndEvenBackslashBudget(t *testing.T) {
 		t.Fatalf("129-cell header above 128-column delimiter should stay paragraph: %+v", blocks)
 	}
 }
+
+func TestTableLinkTitleAndHTMLBackticks(t *testing.T) {
+	for _, src := range []string{
+		"| [A](https://example.org \"`\") | [B](https://example.org \"`\") |\n| --- | --- |\n",
+		"| [`a|b`](https://example.org \"`\") | [B](https://example.org '`') |\n| --- | --- |\n",
+		"| <span title=\"`\">A</span> | <span title=\"`\">B</span> |\n| --- | --- |\n",
+		"| <a`b@example.org> | <c`d@example.org> |\n| --- | --- |\n",
+	} {
+		blocks := projectedBlocks(t, src, marksani.Table)
+		if len(blocks[0].Children[0].Children) != 2 {
+			t.Fatalf("Blocks(%q) header cells = %d, want 2", src, len(blocks[0].Children[0].Children))
+		}
+		html := marksani.Render([]byte(src))
+		if !strings.HasPrefix(html, "<table>") || strings.Count(html, "<th>") != 2 {
+			t.Fatalf("Render(%q) = %q, want 2-column table", src, html)
+		}
+		checkFragmentDelivery(t, src)
+	}
+}

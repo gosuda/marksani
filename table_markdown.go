@@ -12,11 +12,6 @@ import (
 	"github.com/yuin/goldmark/v2/util"
 )
 
-type backtickRun struct {
-	start  int
-	length int
-}
-
 type tableRowSplit struct {
 	cells          []text.Segment
 	hasCodePipe    bool
@@ -24,20 +19,13 @@ type tableRowSplit struct {
 	startsWithPipe bool
 }
 
-func collectBacktickRuns(line []byte) []backtickRun {
-	var runs []backtickRun
-	for i := 0; i < len(line); {
-		if line[i] != '`' {
-			i++
-			continue
-		}
-		start := i
-		for i < len(line) && line[i] == '`' {
-			i++
-		}
-		runs = append(runs, backtickRun{start: start, length: i - start})
-	}
-	return runs
+type codeScanner struct {
+	line     []byte
+	offset   int
+	tableRow bool
+	brackets []bool
+	failed   map[int]bool
+	matched  [][2]int
 }
 
 func backslashesBefore(line []byte, minIdx, pos int) int {
@@ -52,41 +40,345 @@ func isEscapedOutside(line []byte, minIdx, pos int) bool {
 	return backslashesBefore(line, minIdx, pos)%2 == 1
 }
 
-func findClosingRun(runs []backtickRun, from, width int) int {
-	for i := from; i < len(runs); i++ {
-		if runs[i].length == width {
+func matchedBacktickRanges(line []byte, offset int) [][2]int {
+	return scanCodeRanges(line, offset, false)
+}
+
+func scanCodeRanges(line []byte, offset int, tableRow bool) [][2]int {
+	if bytes.IndexByte(line, '`') < 0 {
+		return nil
+	}
+	s := codeScanner{line: line, offset: offset, tableRow: tableRow}
+	for pos := 0; pos < len(line); {
+		pos = s.step(pos)
+	}
+	return s.matched
+}
+
+func (s *codeScanner) step(pos int) int {
+	switch s.line[pos] {
+	case '\\':
+		return stepBackslash(s.line, pos)
+	case '`':
+		return s.stepBacktickRun(pos)
+	case '<':
+		return s.stepAngleSpan(pos)
+	case '|', '!', '[', ']':
+		return s.stepBracketOrPipe(pos)
+	default:
+		return pos + 1
+	}
+}
+
+func stepBackslash(line []byte, pos int) int {
+	if hasEscapedPunct(line, pos, len(line)) {
+		return pos + 2
+	}
+	return pos + 1
+}
+
+func (s *codeScanner) stepBracketOrPipe(pos int) int {
+	switch s.line[pos] {
+	case '|':
+		if s.tableRow {
+			s.brackets = s.brackets[:0]
+		}
+		return pos + 1
+	case '!':
+		if pos+1 < len(s.line) && s.line[pos+1] == '[' {
+			s.brackets = append(s.brackets, true)
+			return pos + 2
+		}
+		return pos + 1
+	case '[':
+		s.brackets = append(s.brackets, false)
+		return pos + 1
+	default:
+		return s.stepCloseBracket(pos)
+	}
+}
+
+func (s *codeScanner) stepCloseBracket(pos int) int {
+	if len(s.brackets) == 0 {
+		return pos + 1
+	}
+	isImage := s.brackets[len(s.brackets)-1]
+	s.brackets = s.brackets[:len(s.brackets)-1]
+	if pos+1 >= len(s.line) || s.line[pos+1] != '(' {
+		return pos + 1
+	}
+	end, ok := closedInlineDestEnd(s.line, pos+2, s.cellLimit(pos+1))
+	if !ok {
+		return pos + 1
+	}
+	if !isImage {
+		s.dropLinkBrackets()
+	}
+	return end
+}
+
+func (s *codeScanner) dropLinkBrackets() {
+	kept := s.brackets[:0]
+	for _, img := range s.brackets {
+		if img {
+			kept = append(kept, true)
+		}
+	}
+	s.brackets = kept
+}
+
+func (s *codeScanner) cellLimit(from int) int {
+	if !s.tableRow {
+		return len(s.line)
+	}
+	for i := from; i < len(s.line); i++ {
+		if s.line[i] == '\\' && i+1 < len(s.line) {
+			i++
+			continue
+		}
+		if s.line[i] == '|' {
 			return i
 		}
 	}
-	return -1
+	return len(s.line)
 }
 
-func matchedBacktickRanges(line []byte, offset int) [][2]int {
-	runs := collectBacktickRuns(line)
-	if len(runs) < 2 {
-		return nil
+func closedInlineDestEnd(buf []byte, from, limit int) (int, bool) {
+	pos := skipInlineSpaces(buf, from, limit)
+	if pos >= limit {
+		return 0, false
 	}
-	var matched [][2]int
-	failed := make(map[int]bool)
-	outsideStart := 0
-	for r := 0; r < len(runs); {
-		run := runs[r]
-		if isEscapedOutside(line, outsideStart, run.start) || failed[run.length] {
-			r++
+	if buf[pos] == ')' {
+		return pos + 1, true
+	}
+	next, closedByParen, ok := stepClosedDestTarget(buf, pos, limit)
+	if !ok {
+		return 0, false
+	}
+	if closedByParen {
+		return next, true
+	}
+	return closedTitleParenEnd(buf, next, limit)
+}
+
+func closedTitleParenEnd(buf []byte, pos, limit int) (int, bool) {
+	next := skipInlineSpaces(buf, pos, limit)
+	if next >= limit {
+		return 0, false
+	}
+	if buf[next] == ')' {
+		return next + 1, true
+	}
+	if next == pos {
+		return 0, false
+	}
+	closer, ok := titleCloserByte(buf[next])
+	if !ok {
+		return 0, false
+	}
+	return scanTitleCloseParen(buf, next+1, limit, closer)
+}
+
+func scanTitleCloseParen(buf []byte, pos, limit int, closer byte) (int, bool) {
+	for pos < limit {
+		if hasEscapedPunct(buf, pos, limit) {
+			pos += 2
 			continue
 		}
-		closeIdx := findClosingRun(runs, r+1, run.length)
-		if closeIdx < 0 {
-			failed[run.length] = true
-			r++
+		if closer == ')' && buf[pos] == '(' {
+			return 0, false
+		}
+		if buf[pos] == closer {
+			return parenAfterTitle(buf, pos+1, limit)
+		}
+		pos++
+	}
+	return 0, false
+}
+
+func parenAfterTitle(buf []byte, pos, limit int) (int, bool) {
+	rest := skipInlineSpaces(buf, pos, limit)
+	if rest < limit && buf[rest] == ')' {
+		return rest + 1, true
+	}
+	return 0, false
+}
+
+func (s *codeScanner) stepAngleSpan(pos int) int {
+	if n := closedAngleSpanLen(s.line[pos:s.cellLimit(pos)]); n > 0 {
+		return pos + n
+	}
+	return pos + 1
+}
+
+func closedAngleSpanLen(sub []byte) int {
+	if len(sub) < 3 {
+		return 0
+	}
+	switch sub[1] {
+	case '?':
+		return suffixSpanLen(sub, 2, "?>")
+	case '!':
+		return closedBangHTMLLen(sub)
+	default:
+		if !isASCIIAlpha(sub[1]) {
+			return 0
+		}
+		if n := closedOpenTagLen(sub); n > 0 {
+			return n
+		}
+		return closedAutolinkLen(sub)
+	}
+}
+
+func suffixSpanLen(sub []byte, head int, closer string) int {
+	idx := bytes.Index(sub[head:], []byte(closer))
+	if idx < 0 {
+		return 0
+	}
+	return head + idx + len(closer)
+}
+
+func closedBangHTMLLen(sub []byte) int {
+	switch {
+	case bytes.HasPrefix(sub, []byte("<!-->")):
+		return 5
+	case bytes.HasPrefix(sub, []byte("<!--->")):
+		return 6
+	case bytes.HasPrefix(sub, []byte("<!--")):
+		return suffixSpanLen(sub, 4, "-->")
+	case bytes.HasPrefix(sub, []byte("<![CDATA[")):
+		return suffixSpanLen(sub, 9, "]]>")
+	case isASCIIAlpha(sub[2]):
+		return suffixSpanLen(sub, 2, ">")
+	default:
+		return 0
+	}
+}
+
+func closedOpenTagLen(sub []byte) int {
+	i := 2
+	for i < len(sub) && isTagNameByte(sub[i]) {
+		i++
+	}
+	for i < len(sub) {
+		ws := skipHTMLSpaces(sub, i)
+		if end := openTagCloseLen(sub, ws); end > 0 {
+			return end
+		}
+		next, ok := stepClosedTagAttr(sub, i, ws)
+		if !ok {
+			return 0
+		}
+		i = next
+	}
+	return 0
+}
+
+func openTagCloseLen(sub []byte, pos int) int {
+	if pos < len(sub) && sub[pos] == '>' {
+		return pos + 1
+	}
+	if pos+1 < len(sub) && sub[pos] == '/' && sub[pos+1] == '>' {
+		return pos + 2
+	}
+	return 0
+}
+
+func stepClosedTagAttr(sub []byte, beforeWS, pos int) (int, bool) {
+	if pos == beforeWS || pos >= len(sub) || !isAttrNameStart(sub[pos]) {
+		return 0, false
+	}
+	i := pos + 1
+	for i < len(sub) && isAttrNameByte(sub[i]) {
+		i++
+	}
+	eq := skipHTMLSpaces(sub, i)
+	if eq >= len(sub) || sub[eq] != '=' {
+		return i, true
+	}
+	return consumeClosedAttrVal(sub, skipHTMLSpaces(sub, eq+1))
+}
+
+func consumeClosedAttrVal(sub []byte, pos int) (int, bool) {
+	if pos >= len(sub) {
+		return 0, false
+	}
+	if sub[pos] == '"' || sub[pos] == '\'' {
+		end := bytes.IndexByte(sub[pos+1:], sub[pos])
+		if end < 0 {
+			return 0, false
+		}
+		return pos + end + 2, true
+	}
+	i := pos
+	for i < len(sub) && isUnquotedAttrByte(sub[i]) {
+		i++
+	}
+	return i, i > pos
+}
+
+func closedAutolinkLen(sub []byte) int {
+	end := bytes.IndexByte(sub[1:], '>')
+	if end <= 0 {
+		return 0
+	}
+	if !isClosedAutolinkInner(sub[1 : 1+end]) {
+		return 0
+	}
+	return end + 2
+}
+
+func isClosedAutolinkInner(inner []byte) bool {
+	if !bytes.ContainsAny(inner, ":@") || !isPlausibleAutolink(inner, ' ') {
+		return false
+	}
+	if bytes.IndexByte(inner, ':') >= 0 {
+		return true
+	}
+	_, domain, ok := bytes.Cut(inner, []byte("@"))
+	return ok && len(domain) > 0 && !bytes.HasSuffix(domain, []byte("-")) && !bytes.HasSuffix(domain, []byte("."))
+}
+
+func (s *codeScanner) stepBacktickRun(pos int) int {
+	n := backtickRunLen(s.line, pos)
+	if s.failed[n] {
+		return pos + n
+	}
+	closePos := findNextBacktickRun(s.line, pos+n, n)
+	if closePos < 0 {
+		if s.failed == nil {
+			s.failed = make(map[int]bool)
+		}
+		s.failed[n] = true
+		return pos + n
+	}
+	end := closePos + n
+	s.matched = append(s.matched, [2]int{s.offset + pos, s.offset + end})
+	return end
+}
+
+func backtickRunLen(line []byte, pos int) int {
+	i := pos
+	for i < len(line) && line[i] == '`' {
+		i++
+	}
+	return i - pos
+}
+
+func findNextBacktickRun(line []byte, from, width int) int {
+	for i := from; i < len(line); {
+		if line[i] != '`' {
+			i++
 			continue
 		}
-		end := runs[closeIdx].start + run.length
-		matched = append(matched, [2]int{offset + run.start, offset + end})
-		outsideStart = end
-		r = closeIdx + 1
+		n := backtickRunLen(line, i)
+		if n == width {
+			return i
+		}
+		i += n
 	}
-	return matched
+	return -1
 }
 
 func insideCodeRange(ranges [][2]int, pos int) (int, bool) {
@@ -152,7 +444,7 @@ func splitTableRow(src []byte, seg text.Segment) tableRowSplit {
 	if start >= stop {
 		return tableRowSplit{}
 	}
-	code := matchedBacktickRanges(src[start:stop], start)
+	code := scanCodeRanges(src[start:stop], start, true)
 	leadPipe := isStructuralPipe(src, start, start, code)
 	trailPipe := stop-1 > start && isStructuralPipe(src, start, stop-1, code)
 	out := tableRowSplit{

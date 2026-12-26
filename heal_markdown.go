@@ -467,19 +467,8 @@ func findRefLabelClose(buf []byte, from int) (int, bool) {
 }
 
 func hasClosedInlineDest(buf []byte, from int) bool {
-	limit := len(buf)
-	pos := skipInlineSpaces(buf, from, limit)
-	if pos >= limit {
-		return false
-	}
-	if buf[pos] == ')' {
-		return true
-	}
-	next, closedByParen, ok := stepClosedDestTarget(buf, pos, limit)
-	if !ok || closedByParen {
-		return closedByParen
-	}
-	return hasClosedTitleOrParen(buf, next, limit)
+	_, ok := closedInlineDestEnd(buf, from, len(buf))
+	return ok
 }
 
 func stepClosedDestTarget(buf []byte, pos, limit int) (int, bool, bool) {
@@ -496,42 +485,6 @@ func stepClosedDestTarget(buf []byte, pos, limit int) (int, bool, bool) {
 		return next, ok, ok
 	}
 	return next, false, true
-}
-
-func hasClosedTitleOrParen(buf []byte, pos, limit int) bool {
-	next := skipInlineSpaces(buf, pos, limit)
-	if next >= limit {
-		return false
-	}
-	if buf[next] == ')' {
-		return true
-	}
-	if next == pos {
-		return false
-	}
-	closer, ok := titleCloserByte(buf[next])
-	if !ok {
-		return false
-	}
-	return scanClosedTitle(buf, next+1, limit, closer)
-}
-
-func scanClosedTitle(buf []byte, pos, limit int, closer byte) bool {
-	for pos < limit {
-		if hasEscapedPunct(buf, pos, limit) {
-			pos += 2
-			continue
-		}
-		if closer == ')' && buf[pos] == '(' {
-			return false
-		}
-		if buf[pos] == closer {
-			rest := skipInlineSpaces(buf, pos+1, limit)
-			return rest < limit && buf[rest] == ')'
-		}
-		pos++
-	}
-	return false
 }
 
 func finishPendingLinkOrImage(parent ast.Node, block text.Reader, pos int, fc *fragmentContext) ast.Node {
