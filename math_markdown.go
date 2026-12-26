@@ -17,12 +17,23 @@ import (
 	"github.com/yuin/goldmark/v2/util"
 )
 
-const maxInlineMathBytes = 4096
+const (
+	maxInlineMathBytes = 4096
+	bareMathFuncs      = "|sin|cos|tan|cot|sec|csc|sinh|cosh|tanh|log|ln|lg|exp|lim|sup|inf|min|max|det|dim|ker|gcd|lcm|mod|arg|deg|"
+)
 
 var (
 	kindDisplayMath = ast.NewNodeKind("MarksaniDisplayMath")
 	kindInlineMath  = ast.NewNodeKind("MarksaniInlineMath")
+	shellBridge     = bridgeSpec{leadFn: leadingShellPathLen, shellLead: true}
+	amountBridge    = bridgeSpec{leadFn: leadingAmountLen, shellLead: false}
 )
+
+type bridgeSpec struct {
+	leadFn       func([]byte) int
+	shellLead    bool
+	explicitStop bool
+}
 
 type displayMathNode struct {
 	ast.BaseBlock
@@ -665,7 +676,7 @@ func (s inlineMathScan) finishClosedDigit(closeIdx int, body []byte) ast.Node {
 }
 
 func (s inlineMathScan) maybeRejectDigitCloser(base, stop int, body []byte, hasOp bool) {
-	if hasOp && validRejectedDigitBody(body) && !s.crossedRejectedLink(base, stop, leadingAmountLen) {
+	if hasOp && validRejectedDigitBody(body) && !s.crossedRejectedLink(base, stop, amountBridge) {
 		s.fc.markInvalidDollar(stop)
 	}
 }
@@ -708,10 +719,10 @@ func (s inlineMathScan) finishClosedAlpha(closeIdx int) ast.Node {
 }
 
 func (s inlineMathScan) maybeRejectAlphaCloser(base, stop int, body []byte) {
-	if s.crossedRejectedLink(base, stop, leadingShellPathLen) {
+	if s.crossedRejectedLink(base, stop, shellBridge) {
 		return
 	}
-	if endsAtOpenGroup(body) && hasTokenProseBridge(body, leadingShellPathLen, true) {
+	if endsAtOpenGroup(body) && hasTokenProseBridge(body, shellBridge, true) {
 		return
 	}
 	s.fc.markInvalidDollar(stop)
@@ -776,6 +787,11 @@ func isCJKRune(r rune) bool {
 	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
 }
 
+func endsWithCJKRune(data []byte) bool {
+	r, _ := utf8.DecodeLastRune(data)
+	return isCJKRune(r)
+}
+
 func endsWithCJKWord(data []byte) bool {
 	r1, n1 := utf8.DecodeLastRune(data)
 	if !isCJKRune(r1) {
@@ -815,25 +831,25 @@ func (s inlineMathScan) isAttachedLinkEnd(end int) bool {
 	return false
 }
 
-func (s inlineMathScan) crossedRejectedLink(base, stop int, leadFn func([]byte) int) bool {
+func (s inlineMathScan) crossedRejectedLink(base, stop int, spec bridgeSpec) bool {
 	if s.crossedProseLinkTail(base, stop) {
 		return true
 	}
-	return s.crossedPrefixedLink(base, stop, leadFn, true)
+	return s.crossedPrefixedLink(base, stop, spec, true)
 }
 
 func (s inlineMathScan) crossedDigitProseLink(base, stop int) bool {
 	if s.crossedProseLinkTail(base, stop) {
 		return true
 	}
-	return s.crossedPrefixedLink(base, stop, leadingAmountLen, false)
+	return s.crossedPrefixedLink(base, stop, amountBridge, false)
 }
 
 func (s inlineMathScan) crossedClosedProseLink(base, stop int) bool {
 	if s.crossedProseLinkTail(base, stop) {
 		return true
 	}
-	return s.crossedPrefixedLink(base, stop, leadingShellPathLen, false)
+	return s.crossedPrefixedLink(base, stop, shellBridge, false)
 }
 
 func (s inlineMathScan) hasOpenProseLink(base int) bool {
@@ -841,25 +857,39 @@ func (s inlineMathScan) hasOpenProseLink(base int) bool {
 	if s.crossedProseLinkTail(base, stop) {
 		return true
 	}
-	return s.crossedPrefixedLink(base, stop, leadingShellPathLen, true)
+	return s.crossedPrefixedLink(base, stop, shellBridge, true)
 }
 
-func (s inlineMathScan) crossedPrefixedLink(base, stop int, leadFn func([]byte) int, allowPunctOnly bool) bool {
+func (s inlineMathScan) crossedPrefixedLink(base, stop int, spec bridgeSpec, allowPunctOnly bool) bool {
 	for _, r := range s.ranges.links {
 		if r[0] <= base || r[1] > stop {
 			continue
 		}
 		prefix := s.src[base+1 : r[0]]
 		attached := isAttachedLinkStart(s.src, r[0])
-		if attached && !endsWithCJKWord(prefix) {
+		if attached && !canAttachCJKLink(prefix, spec) {
 			continue
 		}
 		open := (allowPunctOnly || endsAtOpenGroup(s.src[r[1]:stop])) && !attached
-		if hasTokenProseBridge(prefix, leadFn, open) {
+		if hasTokenProseBridge(prefix, spec, open) {
 			return true
 		}
 	}
 	return false
+}
+
+func canAttachCJKLink(prefix []byte, spec bridgeSpec) bool {
+	if endsWithCJKWord(prefix) {
+		return true
+	}
+	if !endsWithCJKRune(prefix) {
+		return false
+	}
+	n := spec.leadFn(prefix)
+	if n == 0 || n >= len(prefix) {
+		return false
+	}
+	return !isHTMLSpace(prefix[n]) || hasNonMathProseWord(prefix[n:])
 }
 
 func endsAtOpenGroup(tail []byte) bool {
@@ -870,16 +900,21 @@ func endsAtOpenGroup(tail []byte) bool {
 	return unicode.Is(unicode.Ps, r) && !oddBackslashesBefore(tail, len(tail)-1)
 }
 
-func hasTokenProseBridge(prefix []byte, leadFn func([]byte) int, allowPunctOnly bool) bool {
-	n := leadFn(prefix)
+func hasTokenProseBridge(prefix []byte, spec bridgeSpec, allowPunctOnly bool) bool {
+	n := spec.leadFn(prefix)
 	if n == 0 || n >= len(prefix) {
 		return false
 	}
+	spec.explicitStop = !isHTMLSpace(prefix[n])
 	rest, ok := trimBridgeStart(prefix[n:])
-	if !ok || !isBridgeSafe(rest) {
+	if !ok || !isBridgeSafe(rest, spec) {
 		return false
 	}
-	return allowPunctOnly || hasProseWord(rest)
+	return allowPunctOnly || hasProseWord(rest) || hasExplicitCJKCue(rest, spec.explicitStop)
+}
+
+func hasExplicitCJKCue(rest []byte, explicitStop bool) bool {
+	return explicitStop && endsWithCJKRune(bytes.TrimRight(rest, " \t"))
 }
 
 func trimBridgeStart(tail []byte) ([]byte, bool) {
@@ -906,7 +941,7 @@ func skipProseStopPunct(tail []byte) int {
 	i := 0
 	for i < len(tail) {
 		r, size := utf8.DecodeRune(tail[i:])
-		if !strings.ContainsRune(`:;,.)]!?"”’：；，。）】！？`, r) {
+		if !strings.ContainsRune(`:;,.)]!?"”’：；，、。）】！？`, r) {
 			break
 		}
 		i += size
@@ -914,44 +949,117 @@ func skipProseStopPunct(tail []byte) int {
 	return i
 }
 
-func isBridgeSafe(rest []byte) bool {
+func isBridgeSafe(rest []byte, spec bridgeSpec) bool {
 	if bytes.Contains(rest, []byte(":=")) {
 		return false
 	}
 	for i := range len(rest) {
-		if isDisallowedBridgeByte(rest, i) {
+		if isDisallowedBridgeByte(rest, i, spec) {
 			return false
 		}
 	}
 	return true
 }
 
-func isDisallowedBridgeByte(rest []byte, i int) bool {
+func isDisallowedBridgeByte(rest []byte, i int, spec bridgeSpec) bool {
 	b := rest[i]
 	if strings.IndexByte("\\^_=+*<>`", b) >= 0 {
 		return true
 	}
 	if b == '/' {
-		return !isSlashInPath(rest, i)
+		return !isSlashInPath(rest, i, spec)
 	}
 	if b != '-' {
 		return false
 	}
-	return !hasLetterBefore(rest, i) || !hasLetterOrEndAfter(rest, i)
-}
-
-func isSlashInPath(rest []byte, i int) bool {
-	start := bytes.LastIndexAny(rest[:i], " \t") + 1
-	end := len(rest)
-	if rel := bytes.IndexAny(rest[i:], " \t"); rel >= 0 {
-		end = i + rel
-	}
-	tok := bytes.TrimRight(rest[start:end], ",;:.)]")
-	if len(tok) < 2 || tok[len(tok)-1] == '/' || !allBytes(tok, isFilenameByte) {
+	if hasLetterBefore(rest, i) && hasLetterOrEndAfter(rest, i) {
 		return false
 	}
-	multiSegAbs := tok[0] == '/' && bytes.IndexByte(tok[1:], '/') > 0
-	return (multiSegAbs || hasRelativeDotPath(tok)) && hasProseWord(tok)
+	return !isHyphenInPath(rest, i, spec)
+}
+
+func isHyphenInPath(rest []byte, i int, spec bridgeSpec) bool {
+	start, end := pathTokenBounds(rest, i)
+	slash := bytes.IndexByte(rest[start:end], '/')
+	return slash >= 0 && isSlashInPath(rest, start+slash, spec)
+}
+
+func pathTokenBounds(rest []byte, i int) (int, int) {
+	return scanPathBoundLeft(rest, i), scanPathBoundRight(rest, i)
+}
+
+func scanPathBoundLeft(rest []byte, pos int) int {
+	for pos > 0 {
+		r, size := utf8.DecodeLastRune(rest[:pos])
+		if r == ' ' || r == '\t' || isCJKRune(r) {
+			break
+		}
+		pos -= size
+	}
+	return pos
+}
+
+func scanPathBoundRight(rest []byte, pos int) int {
+	for pos < len(rest) {
+		r, size := utf8.DecodeRune(rest[pos:])
+		if r == ' ' || r == '\t' || isCJKRune(r) {
+			break
+		}
+		pos += size
+	}
+	return pos
+}
+
+func isSlashInPath(rest []byte, i int, spec bridgeSpec) bool {
+	start, end := pathTokenBounds(rest, i)
+	tok := trimPathToken(rest[start:end])
+	if !isWellFormedPathToken(tok) {
+		return false
+	}
+	if isUnambiguousPathToken(tok) {
+		return true
+	}
+	return spec.shellLead && allowsContextualShellPath(rest[:start], tok, spec.explicitStop)
+}
+
+func trimPathToken(raw []byte) []byte {
+	tok := bytes.TrimLeft(raw, "([\"'")
+	tok = bytes.TrimRight(tok, ",;:.)]\"'")
+	if len(tok) > 2 && tok[len(tok)-1] == '/' && tok[len(tok)-2] != '/' {
+		tok = tok[:len(tok)-1]
+	}
+	return tok
+}
+
+func isWellFormedPathToken(tok []byte) bool {
+	if len(tok) < 2 || tok[len(tok)-1] == '/' || bytes.Contains(tok, []byte("//")) {
+		return false
+	}
+	return allBytes(tok, isFilenameByte) && hasProseWord(tok)
+}
+
+func isUnambiguousPathToken(tok []byte) bool {
+	return (tok[0] == '/' && bytes.IndexByte(tok[1:], '/') > 0) || hasRelativeDotPath(tok)
+}
+
+func allowsContextualShellPath(before, tok []byte, explicitStop bool) bool {
+	hasLeadWord := hasNonMathProseWord(before) || hasExplicitCJKCue(before, explicitStop)
+	if tok[0] == '/' {
+		return explicitStop || hasLeadWord
+	}
+	return hasLeadWord && isBareRelativePath(tok)
+}
+
+func isBareRelativePath(tok []byte) bool {
+	if bytes.IndexByte(tok, '/') <= 0 {
+		return false
+	}
+	for seg := range bytes.SplitSeq(tok, []byte{'/'}) {
+		if len(seg) < 2 {
+			return false
+		}
+	}
+	return true
 }
 
 func hasLetterBefore(data []byte, i int) bool {
@@ -971,32 +1079,85 @@ func hasLetterOrEndAfter(data []byte, i int) bool {
 }
 
 func hasProseWord(rest []byte) bool {
-	letters := 0
-	nonUpper := false
-	cjk := 0
+	if hasCJKPair(rest) {
+		return true
+	}
 	for len(rest) > 0 {
-		r, size := utf8.DecodeRune(rest)
-		rest = rest[size:]
-		if isCJKRune(r) {
-			cjk++
-			if cjk >= 2 {
-				return true
-			}
-			continue
-		}
-		cjk = 0
-		if !unicode.IsLetter(r) {
-			letters = 0
-			nonUpper = false
-			continue
-		}
-		letters++
-		nonUpper = nonUpper || !unicode.IsUpper(r)
-		if letters >= 2 && nonUpper {
+		word, tail := nextLetterRun(rest)
+		rest = tail
+		if isLowerProseRun(word) {
 			return true
 		}
 	}
 	return false
+}
+
+func hasNonMathProseWord(data []byte) bool {
+	if hasCJKPair(data) {
+		return true
+	}
+	for len(data) > 0 {
+		word, tail := nextLetterRun(data)
+		data = tail
+		if isLowerProseRun(word) && !isBareMathFuncName(word) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasCJKPair(data []byte) bool {
+	prev := false
+	for len(data) > 0 {
+		r, size := utf8.DecodeRune(data)
+		data = data[size:]
+		cur := isCJKRune(r)
+		if prev && cur {
+			return true
+		}
+		prev = cur
+	}
+	return false
+}
+
+func nextLetterRun(data []byte) ([]byte, []byte) {
+	for len(data) > 0 {
+		r, size := utf8.DecodeRune(data)
+		if unicode.IsLetter(r) && !isCJKRune(r) {
+			end := scanNonCJKLetters(data, size)
+			return data[:end], data[end:]
+		}
+		data = data[size:]
+	}
+	return nil, nil
+}
+
+func scanNonCJKLetters(data []byte, start int) int {
+	end := start
+	for end < len(data) {
+		r, size := utf8.DecodeRune(data[end:])
+		if !unicode.IsLetter(r) || isCJKRune(r) {
+			break
+		}
+		end += size
+	}
+	return end
+}
+
+func isLowerProseRun(word []byte) bool {
+	letters := 0
+	nonUpper := false
+	for len(word) > 0 {
+		r, size := utf8.DecodeRune(word)
+		word = word[size:]
+		letters++
+		nonUpper = nonUpper || !unicode.IsUpper(r)
+	}
+	return letters >= 2 && nonUpper
+}
+
+func isBareMathFuncName(word []byte) bool {
+	return len(word) <= 4 && strings.Contains(bareMathFuncs, "|"+string(word)+"|")
 }
 
 func leadingAmountLen(body []byte) int {

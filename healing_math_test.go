@@ -86,6 +86,7 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$2 f[x](y)^2$", []string{"2 f[x](y)^2"}},
 		{"$2 sin x/y [x](y)^2$", []string{"2 sin x/y [x](y)^2"}},
 		{"$2 /sin [x](y)^2$", []string{"2 /sin [x](y)^2"}},
+		{"$AB sin dx/dt [x](y)$", []string{"AB sin dx/dt [x](y)"}},
 		{"$2! f[x](y)^2$", []string{"2! f[x](y)^2"}},
 		{"$2! [x](y)^2$", []string{"2! [x](y)^2"}},
 		{"$AB f[x](y)$", []string{"AB f[x](y)"}},
@@ -119,9 +120,16 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"Set $PATH: see /usr/bin [guide](overview) ($\\alpha$).", []string{"\\alpha"}},
 		{"Set $PATH: /usr/bin [guide](overview) ($x$).", []string{"x"}},
 		{"Set $PATH: see ./bin [guide](overview) ($x$).", []string{"x"}},
+		{"Set $PATH: see /etc [guide](overview) ($x$).", []string{"x"}},
+		{"Set $PATH: see docs/setup [guide](overview) ($x$).", []string{"x"}},
+		{"Set $PATH: see /opt/go-1.22 [guide](overview) ($x$).", []string{"x"}},
 		{"参考 $HOME: 详见[指南](guide.md) ($x$)。", []string{"x"}},
 		{"参考 $HOME: 详见[指南](overview) ($x$)。", []string{"x"}},
 		{"参考 $HOME：详见[指南](overview)（$x$）。", []string{"x"}},
+		{"设置 $HOME，见[指南](guide.md) ($x$)。", []string{"x"}},
+		{"设置 $HOME，见[指南](overview) ($x$)。", []string{"x"}},
+		{"设置 $HOME，见[指南](overview)（$x$）。", []string{"x"}},
+		{"设置 $HOME，见[指南](overview)：$\\alpha > 0$。", []string{"\\alpha > 0"}},
 		{"$\\sqrt[3]{8}$\n\n[3]: /notes", []string{"\\sqrt[3]{8}"}},
 		{"$a[i][j](x)$\n\n[j]: /notes", []string{"a[i][j](x)"}},
 		{"$f[x](y)$ and [guide](https://example.org \"Run `setup` from bash$\")", []string{"f[x](y)"}},
@@ -184,6 +192,8 @@ func checkRelativeShellLinkCases(t *testing.T) {
 		"Set $PATH: see [guide](guide.md)",
 		"Set $HOME/bin: see [guide](guide.md)",
 		"Set $HOME via [guide](guide.md)",
+		"设置 $HOME，见[指南](guide.md)。",
+		"设置 $HOME: 见[指南](guide.md)。",
 	} {
 		checkLinkWithoutMath(t, src, "guide.md")
 	}
@@ -193,6 +203,7 @@ func checkRelativeShellLinkCases(t *testing.T) {
 		"Set $HOME/bin: see [guide](guide.md) ($x$).",
 		"Set $HOME/bin: see [guide](guide.md)($x$).",
 		"Pay $5: see [guide](guide.md)($x$).",
+		"设置 $HOME，见[指南](guide.md) ($x$)。",
 	} {
 		checkLinkWithTrailingMath(t, src, "guide.md", "x")
 	}
@@ -206,8 +217,11 @@ func checkExtensionlessAndRejectedCloserCases(t *testing.T) {
 		"Set $PATH: see /usr/bin [guide](overview).",
 		"Set $PATH: /usr/bin [guide](overview).",
 		"Set $PATH: see ./bin [guide](overview).",
+		"Set $PATH: see /etc [guide](overview).",
+		"Set $PATH: see docs/setup [guide](overview).",
 		"参考 $HOME: 详见[指南](overview)。",
 		"参考 $HOME：详见[指南](overview)。",
+		"设置 $HOME，见[指南](overview)。",
 		"Pay $5 via [guide](overview) + 1$.",
 	} {
 		checkLinkWithoutMath(t, src, "overview")
@@ -219,6 +233,9 @@ func checkExtensionlessAndRejectedCloserCases(t *testing.T) {
 		{"Set $HOME via [guide](overview) ($\\alpha$).", `\alpha`},
 		{"Set $HOME via [guide](overview)($x$).", "x"},
 		{"Check $HOME! See [guide](overview) ($\\alpha$).", `\alpha`},
+		{"Set $PATH: see /etc [guide](overview) ($x$).", "x"},
+		{"Set $PATH: see docs/setup [guide](overview) ($x$).", "x"},
+		{"设置 $HOME，见[指南](overview) ($x$)。", "x"},
 	} {
 		checkLinkWithTrailingMath(t, tc.src, "overview", tc.tex)
 	}
@@ -226,6 +243,7 @@ func checkExtensionlessAndRejectedCloserCases(t *testing.T) {
 		"Use $f[i](x)$per item",
 		"Use $φ[i](u.val)$per item",
 		"Use $矩阵[i](u.val)$per item",
+		"Use $AB 甲[i](u.val)$per item",
 		"Use $2 + f[i](x)$per item",
 	} {
 		if strings.Contains(marksani.Preview([]byte(src)), "math-inline") || strings.Contains(marksani.Render([]byte(src)), "math-inline") {
