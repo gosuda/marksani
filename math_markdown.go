@@ -734,6 +734,9 @@ func (s inlineMathScan) maybeRejectAlphaCloser(base, stop int, body []byte) {
 	if endsAtFormulaIntro(body) && hasTokenProseBridge(body, shellBridge, true) {
 		return
 	}
+	if hasShellCJKProseAnnotation(body) {
+		return
+	}
 	s.fc.markInvalidDollar(stop)
 }
 
@@ -972,23 +975,76 @@ func groupDepthDelta(b, opener, closer byte) int {
 }
 
 func endsAtFormulaIntro(tail []byte) bool {
-	if endsAtOpenGroup(tail) || isOpeningASCIIQuote(tail) {
+	if !endsAtReverseInterval(tail) && endsAtOpenGroup(tail) || isOpeningASCIIQuote(tail) {
 		return true
 	}
 	r, _ := utf8.DecodeLastRune(tail)
 	return unicode.Is(unicode.Pi, r) || (r >= 0x3000 && strings.ContainsRune("：；，、—", r))
 }
 
+func endsAtReverseInterval(tail []byte) bool {
+	if len(tail) < 5 || tail[len(tail)-1] != '[' {
+		return false
+	}
+	open := bytes.LastIndexByte(tail[:len(tail)-1], ']')
+	if open < 0 {
+		return false
+	}
+	parts := strings.Split(string(tail[open+1:len(tail)-1]), ",")
+	return len(parts) == 2 && validReverseIntervalEndpoint(parts[0]) && validReverseIntervalEndpoint(parts[1])
+}
+
+func validReverseIntervalEndpoint(part string) bool {
+	part = strings.TrimSpace(part)
+	if part == "" || strings.ContainsAny(part, "()[]{}") {
+		return false
+	}
+	for _, r := range part {
+		if !unicode.IsLetter(r) && !unicode.IsNumber(r) && !strings.ContainsRune("+-.∞", r) {
+			return false
+		}
+	}
+	return true
+}
+
 func isOpeningASCIIQuote(tail []byte) bool {
 	n := len(tail)
-	if n == 0 || (tail[n-1] != '"' && tail[n-1] != '\'') || oddBackslashesBefore(tail, n-1) {
+	if !hasTrailingASCIIQuote(tail) {
 		return false
 	}
 	if n == 1 {
 		return true
 	}
-	r, _ := utf8.DecodeLastRune(tail[:n-1])
+	if tail[n-1] == '\'' && isPostfixASCIIPrime(tail[:n-1]) {
+		return false
+	}
+	return hasOpeningASCIIQuoteContext(tail[:n-1])
+}
+
+func hasTrailingASCIIQuote(tail []byte) bool {
+	n := len(tail)
+	return n > 0 && (tail[n-1] == '"' || tail[n-1] == '\'') && !oddBackslashesBefore(tail, n-1)
+}
+
+func hasOpeningASCIIQuoteContext(before []byte) bool {
+	r, _ := utf8.DecodeLastRune(before)
 	return unicode.IsSpace(r) || unicode.Is(unicode.Ps, r) || strings.ContainsRune(":;,—–-/", r) || r >= 0x3000
+}
+
+func isPostfixASCIIPrime(beforeQuote []byte) bool {
+	before := len(beforeQuote)
+	for before > 0 {
+		r, size := utf8.DecodeLastRune(beforeQuote[:before])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		before -= size
+	}
+	if before == 0 {
+		return false
+	}
+	r, _ := utf8.DecodeLastRune(beforeQuote[:before])
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || isMathCloseRune(r)
 }
 
 func isPostLinkProseSafe(after []byte, allowSpacedDash bool) bool {
@@ -1028,7 +1084,7 @@ func isProseWordHyphen(data []byte, i int) bool {
 	if len(right) == 0 {
 		return isProseAlphaDigitHyphen(data, left, i+1)
 	}
-	if hasIdentByteAfter(data, rightEnd) || isDifferentialPair(left, right) {
+	if hasIdentByteAfter(data, rightEnd) || isDifferentialToken(left) || isDifferentialToken(right) {
 		return false
 	}
 	return isNonMathLowerRun(left) || isNonMathLowerRun(right)
@@ -1074,10 +1130,6 @@ func isProseAlphaDigitHyphen(data, left []byte, from int) bool {
 	return utf8.RuneCount(left) >= 3 && !isBareMathFuncName(left)
 }
 
-func isDifferentialPair(left, right []byte) bool {
-	return isDifferentialToken(left) && isDifferentialToken(right)
-}
-
 func isDifferentialToken(word []byte) bool {
 	return len(word) == 2 && word[0] == 'd' && isASCIIAlpha(word[1])
 }
@@ -1093,6 +1145,37 @@ func isSpacedDashByte(data []byte, i int) bool {
 	left := bytes.TrimRight(data[:i], "-")
 	right := bytes.TrimLeft(data[i+1:], "-")
 	return len(left) > 0 && isHTMLSpace(left[len(left)-1]) && len(right) > 0 && isHTMLSpace(right[0])
+}
+
+func hasShellCJKProseAnnotation(body []byte) bool {
+	n := leadingShellPathLen(body)
+	if n == 0 || n >= len(body) {
+		return false
+	}
+	rest, ok := trimBridgeStart(body[n:])
+	if !ok {
+		return false
+	}
+	rest = bytes.TrimSpace(rest)
+	for i := 0; i < len(rest); i++ {
+		if cjkProseAnnotationGroupAt(rest, i) {
+			return true
+		}
+	}
+	return false
+}
+
+func cjkProseAnnotationGroupAt(rest []byte, i int) bool {
+	if rest[i] != '(' {
+		return false
+	}
+	end, ok := closedGroupEnd(rest[i:], ')')
+	if !ok || i+end != len(rest) {
+		return false
+	}
+	prefix := bytes.TrimSpace(rest[:i])
+	inner := bytes.TrimSpace(rest[i+1 : i+end-1])
+	return endsWithCJKWord(prefix) && endsWithCJKWord(inner)
 }
 
 func (s inlineMathScan) linkTailEndingAt(end int) ([2]int, bool) {
