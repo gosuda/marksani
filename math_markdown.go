@@ -924,14 +924,27 @@ func isPostLinkProseSafe(after []byte, allowDash bool) bool {
 		return false
 	}
 	for i := range len(after) {
-		if allowDash && isSpacedDashByte(after, i) {
+		if after[i] == '`' {
 			continue
+		}
+		if after[i] == '-' {
+			if isHyphenInPath(after, i, shellBridge) || (allowDash && isPostLinkProseDash(after, i)) {
+				continue
+			}
+			return false
 		}
 		if isDisallowedBridgeByte(after, i, shellBridge) {
 			return false
 		}
 	}
 	return true
+}
+
+func isPostLinkProseDash(data []byte, i int) bool {
+	if isSpacedDashByte(data, i) {
+		return true
+	}
+	return hasLetterBefore(data, i) && hasLetterOrEndAfter(data, i)
 }
 
 func isSpacedDashByte(data []byte, i int) bool {

@@ -317,6 +317,7 @@ func (s *codeScanner) closedAngleSpanLen(pos, limit int) int {
 	}
 	if isEmailLocalByte(sub[1]) {
 		if n := closedAutolinkLen(sub); n > 0 {
+			s.dropLinkBrackets()
 			return n
 		}
 	}

@@ -91,6 +91,7 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$AB: 甲[idx](val) + 1$", []string{"AB: 甲[idx](val) + 1"}},
 		{"$AB: 甲[idx](val) - 1$", []string{"AB: 甲[idx](val) - 1"}},
 		{"$AB: 甲[idx](val) - (x + 1)$", []string{"AB: 甲[idx](val) - (x + 1)"}},
+		{"$AB: 甲[idx](val)(x-y)$", []string{"AB: 甲[idx](val)(x-y)"}},
 		{"$2+f[x](y)$", []string{"2+f[x](y)"}},
 		{"$2 + f[x](y)$", []string{"2 + f[x](y)"}},
 		{"$2 f[x](y)^2$", []string{"2 f[x](y)^2"}},
@@ -150,6 +151,7 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"设置 $HOME: 见[指南](overview) - ($\\alpha$)。", []string{"\\alpha"}},
 		{"设置 $HOME: 见[指南](overview) -- ($x$)。", []string{"x"}},
 		{"设置 $HOME: 见[指南](overview) non-default ($\\alpha$)。", []string{"\\alpha"}},
+		{"设置 $HOME: 见[指南](overview) 按 ` 键 ($\\alpha$)。", []string{"\\alpha"}},
 		{"设置 $HOME，见[指南](overview) ($x$)。", []string{"x"}},
 		{"设置 $HOME，见[指南](overview)（$x$）。", []string{"x"}},
 		{"设置 $HOME，见[指南](overview)：$\\alpha > 0$。", []string{"\\alpha > 0"}},
@@ -619,6 +621,14 @@ func TestTableLinkTitleAndHTMLBackticks(t *testing.T) {
 			t.Fatalf("Render(%q) = %q, want 2-column table", src, html)
 		}
 		checkFragmentDelivery(t, src)
+	}
+}
+
+func TestTableAutolinkDisablesEnclosingLink(t *testing.T) {
+	src := "| [<https://example.org>](/u \"`\") a|b` | tail |\n| --- | --- |\n"
+	html := marksani.Render([]byte(src))
+	if !strings.HasPrefix(html, "<table>") || strings.Count(html, "<th>") != 2 {
+		t.Fatalf("Render(%q) = %q, want 2-column table", src, html)
 	}
 }
 
