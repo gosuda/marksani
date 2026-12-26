@@ -303,29 +303,14 @@ func contiguousSegments(lines []text.Segment) bool {
 	return true
 }
 
-func (pc *fragmentContext) blockCode(parent ast.Node, src []byte) [][2]int {
-	return pc.blockInlineRanges(parent, src).code
-}
-
-func (pc *fragmentContext) codeWindow(parent ast.Node, src []byte, base, lineLen int) (int, bool) {
+func codeWindowFrom(code [][2]int, base, lineLen int) (int, bool) {
 	stop := base + lineLen
-	for _, r := range pc.blockCode(parent, src) {
+	for _, r := range code {
 		if r[1] > base {
 			return max(0, min(r[0], stop)-base), true
 		}
 	}
 	return lineLen, false
-}
-
-func (pc *fragmentContext) dollarWindow(parent ast.Node, src []byte, base, lineLen int) (int, bool) {
-	scanLen, blocked := pc.codeWindow(parent, src, base, lineLen)
-	stop := base + lineLen
-	for _, r := range pc.blockInlineRanges(parent, src).linkTails {
-		if r[0] > base {
-			return min(scanLen, max(0, min(r[0], stop)-base)), true
-		}
-	}
-	return scanLen, blocked
 }
 
 func (pc *fragmentContext) markInvalidDollar(pos int) {
@@ -550,9 +535,11 @@ type inlineMathParser struct{}
 
 type inlineMathScan struct {
 	parent     ast.Node
+	src        []byte
 	content    []byte
 	scanLen    int
 	beforeCode bool
+	ranges     inlineRangeScan
 	seg        text.Segment
 	block      text.Reader
 	fc         *fragmentContext
@@ -563,17 +550,20 @@ func (inlineMathParser) Trigger() []byte { return []byte{'$', '\\'} }
 func (inlineMathParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
 	line, seg := block.PeekLine()
 	fc := pc.(*fragmentContext)
+	src := block.Source()
 	content := bytes.TrimRight(line, "\r\n")
+	ranges := fc.blockInlineRanges(parent, src)
+	scanLen, blocked := codeWindowFrom(ranges.code, seg.Start, len(content))
 	if line[0] == '\\' {
-		scanLen, _ := fc.codeWindow(parent, block.Source(), seg.Start, len(content))
 		return parseParenInlineMath(content[:scanLen], seg.Start, block)
 	}
-	scanLen, blocked := fc.dollarWindow(parent, block.Source(), seg.Start, len(content))
 	scan := inlineMathScan{
 		parent:     parent,
+		src:        src,
 		content:    content,
 		scanLen:    scanLen,
 		beforeCode: blocked,
+		ranges:     ranges,
 		seg:        seg,
 		block:      block,
 		fc:         fc,
@@ -652,27 +642,27 @@ func eligibleDollarFirst(content []byte, before rune) (rune, bool) {
 }
 
 func (s inlineMathScan) parseDigit(window []byte) ast.Node {
-	closeIdx := nextUnescapedDollar(window, 1)
+	closeIdx := s.nextCloser(window)
 	if closeIdx < 0 {
 		return nil
 	}
+	base := s.seg.Start
 	body := window[1:closeIdx]
 	if !validClosedInlineBody(s.content, closeIdx, body) || numericProseBoundary(body) {
 		return nil
 	}
-	if string(body) != "0" && !bytes.ContainsAny(body, `\^_=+-*/<>`) {
+	if s.crossedProseLink(base, base+closeIdx) || (string(body) != "0" && !bytes.ContainsAny(body, `\^_=+-*/<>`)) {
 		return nil
 	}
-	base := s.seg.Start
 	s.block.Advance(closeIdx + 1)
 	return newInlineMathNode(base, base+closeIdx+1, base+1, base+closeIdx)
 }
 
 func (s inlineMathScan) parseAlpha(window []byte) ast.Node {
-	if closeIdx := nextUnescapedDollar(window, 1); closeIdx >= 0 {
+	if closeIdx := s.nextCloser(window); closeIdx >= 0 {
 		return s.finishClosedAlpha(closeIdx)
 	}
-	if s.beforeCode || s.fc.inProtectedLabel(s.parent, s.seg.Start) {
+	if s.beforeCode || s.fc.inProtectedLabel(s.parent, s.seg.Start) || s.hasProseLinkAfter(s.seg.Start) {
 		return nil
 	}
 	return healOpenAlphaMath(s.content, s.seg.Start, s.block, s.fc)
@@ -681,6 +671,9 @@ func (s inlineMathScan) parseAlpha(window []byte) ast.Node {
 func (s inlineMathScan) finishClosedAlpha(closeIdx int) ast.Node {
 	body := s.content[1:closeIdx]
 	base := s.seg.Start
+	if s.crossedProseLink(base, base+closeIdx) {
+		return nil
+	}
 	if !spaceBefore(s.content, closeIdx) && !currencySafeAfter(s.content, closeIdx) {
 		s.fc.markInvalidDollar(base + closeIdx)
 		return nil
@@ -715,16 +708,131 @@ func validClosedInlineBody(content []byte, closeIdx int, body []byte) bool {
 	return currencySafeAfter(content, closeIdx)
 }
 
-func nextUnescapedDollar(window []byte, from int) int {
-	for i := from; i < len(window); i++ {
+func (s inlineMathScan) nextCloser(window []byte) int {
+	base := s.seg.Start
+	for i := 1; i < len(window); i++ {
 		switch window[i] {
 		case '\\':
 			i++
 		case '$':
-			return i
+			if !inFollowingSpan(s.ranges.linkTails, base, base+i) {
+				return i
+			}
 		}
 	}
 	return -1
+}
+
+func inFollowingSpan(spans [][2]int, base, pos int) bool {
+	for _, r := range spans {
+		if r[0] > base && pos >= r[0] && pos < r[1] {
+			return true
+		}
+	}
+	return false
+}
+
+func (s inlineMathScan) crossedProseLink(base, stop int) bool {
+	proseHead := hasProseDollarPrefix(s.content[1:])
+	for _, r := range s.ranges.links {
+		if r[0] > base && r[1] <= stop && proseHead {
+			return true
+		}
+	}
+	for _, r := range s.ranges.linkTails {
+		if r[0] > base && r[1] <= stop && isProseLinkTail(s.src[r[0]:r[1]]) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s inlineMathScan) hasProseLinkAfter(base int) bool {
+	return s.crossedProseLink(base, base+len(s.content))
+}
+
+func hasProseDollarPrefix(body []byte) bool {
+	n := max(leadingShellLen(body), leadingAmountLen(body))
+	if n == 0 || n >= len(body) || !isHTMLSpace(body[n]) {
+		return false
+	}
+	rest := bytes.TrimLeft(body[n:], " \t")
+	return len(rest) > 0 && !isMathOpByte(rest[0])
+}
+
+func leadingShellLen(body []byte) int {
+	i := 0
+	for i < len(body) && isASCIIUpper(body[i]) {
+		i++
+	}
+	if i < 2 {
+		return 0
+	}
+	for i < len(body) && isShellTailByte(body[i]) {
+		i++
+	}
+	return i
+}
+
+func leadingAmountLen(body []byte) int {
+	if len(body) == 0 || !isASCIIDigit(body[0]) {
+		return 0
+	}
+	i := 1
+	for i < len(body) && isAmountByte(body[i]) {
+		i++
+	}
+	return i
+}
+
+func isASCIIUpper(b byte) bool {
+	return b >= 'A' && b <= 'Z'
+}
+
+func isShellTailByte(b byte) bool {
+	return isASCIIUpper(b) || isASCIIDigit(b) || b == '_'
+}
+
+func isAmountByte(b byte) bool {
+	return isASCIIDigit(b) || b == '.' || b == ','
+}
+
+func isMathOpByte(b byte) bool {
+	return strings.IndexByte(`\^_=+-*/<>`, b) >= 0
+}
+
+func isProseLinkTail(raw []byte) bool {
+	if len(raw) < 2 || raw[0] != '(' {
+		return false
+	}
+	inner := bytes.Trim(raw[1:len(raw)-1], " \t\r\n")
+	return len(inner) == 0 || hasURLPathOrScheme(inner) || hasQuotedLinkTitle(inner)
+}
+
+func hasURLPathOrScheme(inner []byte) bool {
+	switch inner[0] {
+	case '<', '/', '#':
+		return true
+	}
+	return hasRelativeDotPath(inner) || bytes.Contains(inner, []byte("://")) || bytes.HasPrefix(inner, []byte("mailto:"))
+}
+
+func hasRelativeDotPath(inner []byte) bool {
+	return bytes.HasPrefix(inner, []byte("./")) || bytes.HasPrefix(inner, []byte("../"))
+}
+
+func hasQuotedLinkTitle(inner []byte) bool {
+	for i := 0; i < len(inner); i++ {
+		if hasEscapedPunct(inner, i, len(inner)) {
+			i++
+			continue
+		}
+		if util.IsSpace(inner[i]) {
+			j := skipInlineSpaces(inner, i+1, len(inner))
+			return j < len(inner) && (inner[j] == '"' || inner[j] == '\'')
+		}
+	}
+	return false
 }
 
 func hasUnescapedDollar(body []byte) bool {
@@ -769,15 +877,7 @@ func numericProseBoundary(body []byte) bool {
 }
 
 func isShellVariable(body []byte) bool {
-	if len(body) < 2 {
-		return false
-	}
-	for _, b := range body {
-		if b < 'A' || b > 'Z' {
-			return false
-		}
-	}
-	return true
+	return len(body) >= 2 && allBytes(body, isASCIIUpper)
 }
 
 func revertMathInLinks(doc ast.Node) {

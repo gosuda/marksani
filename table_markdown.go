@@ -20,12 +20,14 @@ type tableRowSplit struct {
 }
 
 type bracketOpen struct {
+	openStart  int
 	labelStart int
 	isImage    bool
 }
 
 type inlineRangeScan struct {
 	code      [][2]int
+	links     [][2]int
 	linkTails [][2]int
 }
 
@@ -38,6 +40,7 @@ type codeScanner struct {
 	brackets     []bracketOpen
 	failed       map[int]bool
 	matched      [][2]int
+	links        [][2]int
 	linkTails    [][2]int
 	cellEnd      int
 	cellEndValid bool
@@ -71,7 +74,7 @@ func scanInlineRanges(line []byte, offsets []int, offset int, tableRow bool, fc 
 	for pos := 0; pos < len(line); {
 		pos = s.step(pos)
 	}
-	return inlineRangeScan{code: s.matched, linkTails: s.linkTails}
+	return inlineRangeScan{code: s.matched, links: s.links, linkTails: s.linkTails}
 }
 
 func (s *codeScanner) srcSpan(start, end int) [2]int {
@@ -113,12 +116,12 @@ func (s *codeScanner) stepBracketOrPipe(pos int) int {
 		return pos + 1
 	case '!':
 		if pos+1 < len(s.line) && s.line[pos+1] == '[' {
-			s.brackets = append(s.brackets, bracketOpen{labelStart: pos + 2, isImage: true})
+			s.brackets = append(s.brackets, bracketOpen{openStart: pos, labelStart: pos + 2, isImage: true})
 			return pos + 2
 		}
 		return pos + 1
 	case '[':
-		s.brackets = append(s.brackets, bracketOpen{labelStart: pos + 1})
+		s.brackets = append(s.brackets, bracketOpen{openStart: pos, labelStart: pos + 1})
 		return pos + 1
 	default:
 		return s.stepCloseBracket(pos)
@@ -131,13 +134,13 @@ func (s *codeScanner) stepCloseBracket(pos int) int {
 	}
 	open := s.brackets[len(s.brackets)-1]
 	s.brackets = s.brackets[:len(s.brackets)-1]
-	if end, ok := s.tryInlineLinkTail(pos, open.isImage); ok {
+	if end, ok := s.tryInlineLinkTail(pos, open); ok {
 		return end
 	}
 	return s.tryReferenceLinkTail(pos, open)
 }
 
-func (s *codeScanner) tryInlineLinkTail(pos int, isImage bool) (int, bool) {
+func (s *codeScanner) tryInlineLinkTail(pos int, open bracketOpen) (int, bool) {
 	if pos+1 >= len(s.line) || s.line[pos+1] != '(' {
 		return 0, false
 	}
@@ -145,10 +148,7 @@ func (s *codeScanner) tryInlineLinkTail(pos int, isImage bool) (int, bool) {
 	if !ok {
 		return 0, false
 	}
-	s.linkTails = append(s.linkTails, s.srcSpan(pos+1, end))
-	if !isImage {
-		s.dropLinkBrackets()
-	}
+	s.recordLink(open, pos+1, end)
 	return end, true
 }
 
@@ -163,26 +163,29 @@ func (s *codeScanner) tryReferenceLinkTail(pos int, open bracketOpen) int {
 		}
 	}
 	if hasDefinedRef(s.line[open.labelStart:pos], s.fc) {
-		s.recordResolvedRef(pos, pos+1, open.isImage)
+		s.recordLink(open, -1, pos+1)
 	}
 	return pos + 1
 }
 
 func (s *codeScanner) finishExplicitRefTail(pos, refEnd int, open bracketOpen) int {
 	raw := s.line[pos+2 : refEnd]
-	if refEnd == pos+2 {
+	if len(bytes.TrimSpace(raw)) == 0 {
 		raw = s.line[open.labelStart:pos]
 	}
 	if !hasDefinedRef(raw, s.fc) {
 		return pos + 1
 	}
-	s.recordResolvedRef(pos+1, refEnd+1, open.isImage)
+	s.recordLink(open, pos+1, refEnd+1)
 	return refEnd + 1
 }
 
-func (s *codeScanner) recordResolvedRef(start, end int, isImage bool) {
-	s.linkTails = append(s.linkTails, s.srcSpan(start, end))
-	if !isImage {
+func (s *codeScanner) recordLink(open bracketOpen, tailStart, end int) {
+	s.links = append(s.links, s.srcSpan(open.openStart, end))
+	if tailStart >= 0 {
+		s.linkTails = append(s.linkTails, s.srcSpan(tailStart, end))
+	}
+	if !open.isImage {
 		s.dropLinkBrackets()
 	}
 }

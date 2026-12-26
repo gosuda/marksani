@@ -619,7 +619,8 @@ type bareStep struct {
 func scanBareDestination(src []byte, pos, frontier int) (int, bool) {
 	parens := 0
 	for pos < frontier {
-		if src[pos] <= ' ' {
+		// Match goldmark/v2 parser.parseLinkDestination, which ends bare targets on space regardless of open parens.
+		if util.IsSpace(src[pos]) {
 			return pos, false
 		}
 		step := stepBareByte(src, pos, frontier, parens)
@@ -870,7 +871,7 @@ func isOperandBeforeAngle(r rune) bool {
 }
 
 func isPlausibleURIScheme(scheme []byte) bool {
-	return len(scheme) >= 1 && len(scheme) <= 32 && allBytes(scheme, isSchemeByte)
+	return len(scheme) >= 2 && len(scheme) <= 32 && isASCIIAlpha(scheme[0]) && allBytes(scheme[1:], isSchemeByte)
 }
 
 func isPlausibleEmailAutolink(local, domain []byte) bool {

@@ -74,6 +74,16 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"[guide][ref]($x$)\n\n[ref]: /guide", []string{"x"}},
 		{"[guide][]($x$)\n\n[guide]: https://example.org", []string{"x"}},
 		{"[outer [ref]]($x$)\n\n[ref]: https://example.org", []string{"x"}},
+		{"$f[x](y)$", []string{"f[x](y)"}},
+		{"$2+f[x](y)$", []string{"2+f[x](y)"}},
+		{"$2 + f[x](y)$", []string{"2 + f[x](y)"}},
+		{"$LHS = f[x](y)$", []string{"LHS = f[x](y)"}},
+		{"$\\sqrt[3]{8}$\n\n[3]: /notes", []string{"\\sqrt[3]{8}"}},
+		{"$a[i][j](x)$\n\n[j]: /notes", []string{"a[i][j](x)"}},
+		{"$f[x](y)$ and [guide](https://example.org \"Run `setup` from bash$\")", []string{"f[x](y)"}},
+		{"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\")($f[x](y)$)", []string{"f[x](y)"}},
+		{"Pay $5 [guide](https://example.org) + 1$", nil},
+		{"Set $HOME via [guide](https://example.org) and pay 5$", nil},
 	} {
 		checkRootMathFormulas(t, tc.src, tc.wantMath)
 	}
@@ -102,6 +112,7 @@ func TestPriceAndShellVarBeforeDollarLinkTitleKeepLinksAndMath(t *testing.T) {
 	for _, src := range []string{
 		"Pay $5 [guide](https://example.org \"Run `setup` from bash$\")",
 		"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\")",
+		"Set $HOME via [guide](https://example.org)",
 	} {
 		checkLinkWithoutMath(t, src)
 	}
@@ -321,6 +332,7 @@ func TestPendingLinkEscapesContainersAndSwallowRecovery(t *testing.T) {
 		{"[cost $x](https://example.org)", "<p><a href=\"https://example.org\">cost $x</a></p>\n"},
 		{"[use `code](https://example.org", "<p><a>use `code</a></p>\n"},
 		{"[use `code](https://example.org)", "<p><a href=\"https://example.org\">use `code</a></p>\n"},
+		{"[use `code](foo(bar \"t\")", "<p><a href=\"foo(bar\" title=\"t\">use `code</a></p>\n"},
 		{"![use `code](https://example.org", "<p><span class=\"pending-image\">use `code</span></p>\n"},
 		{"![use `code](https://example.org)", "<p><img src=\"https://example.org\" alt=\"use `code\"></p>\n"},
 		{"[a <b](https://example.org", "<p><a>a &lt;b</a></p>\n"},
@@ -349,6 +361,8 @@ func TestIncompleteHTMLGrammarAndSetextTaskGuard(t *testing.T) {
 		{"if a<b && c>d", "<p>if a&lt;b &amp;&amp; c&gt;d</p>\n"},
 		{"fn(a<b)", "<p>fn(a&lt;b)</p>\n"},
 		{"a<b, c", "<p>a&lt;b, c</p>\n"},
+		{"visit <x:foo", "<p>visit &lt;x:foo</p>\n"},
+		{"visit <x", "<p>visit </p>\n"},
 		{"visit <foo_bar:baz", "<p>visit &lt;foo_bar:baz</p>\n"},
 		{"mail <user@-bad", "<p>mail &lt;user@-bad</p>\n"},
 		{"item <span class=\"box", "<p>item </p>\n"},
@@ -406,6 +420,7 @@ func TestTableHeaderMismatchAndEvenBackslashBudget(t *testing.T) {
 		{"| `a|b` |\n| --- | --- |\n", "<p>| <code>a|b</code> |\n| --- | --- |</p>\n"},
 		{"| `a|b|c` |\n| --- | --- |\n", "<p>| <code>a|b|c</code> |\n| --- | --- |</p>\n"},
 		{"| A\\\\| B | C |\n| --- | --- |\n", "<p>| A\\| B | C |\n| --- | --- |</p>\n"},
+		{"| [A](foo(bar \"`\") a|b` | tail |\n| --- | --- |\n", "<p>| <a href=\"foo(bar\" title=\"`\">A</a> a|b` | tail |\n| --- | --- |</p>\n"},
 	} {
 		if got := marksani.Render([]byte(tc.src)); got != tc.want {
 			t.Fatalf("Render(%q) = %q, want %q", tc.src, got, tc.want)
@@ -429,6 +444,8 @@ func TestTableLinkTitleAndHTMLBackticks(t *testing.T) {
 		"| [`a|b`](https://example.org \"`\") | [B](https://example.org '`') |\n| --- | --- |\n",
 		"| <span title=\"`\">A</span> | <span title=\"`\">B</span> |\n| --- | --- |\n",
 		"| <a`b@example.org> | <c`d@example.org> |\n| --- | --- |\n",
+		"| <x:`> a|b` | tail |\n| --- | --- |\n",
+		"| [A](foo(bar \"`\") | [B](https://example.org \"`\") |\n| --- | --- |\n",
 	} {
 		blocks := projectedBlocks(t, src, marksani.Table)
 		if len(blocks[0].Children[0].Children) != 2 {
