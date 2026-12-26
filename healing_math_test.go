@@ -81,12 +81,18 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$矩阵[i](u.val)$", []string{"矩阵[i](u.val)"}},
 		{"$AB 甲 [i](x)$", []string{"AB 甲 [i](x)"}},
 		{"$AB 甲[i](u.val)$", []string{"AB 甲[i](u.val)"}},
+		{"$AB, 甲[i](x)$", []string{"AB, 甲[i](x)"}},
+		{"$AB, 甲 [i](x)$", []string{"AB, 甲 [i](x)"}},
+		{"$PATH: 甲[i](x)$", []string{"PATH: 甲[i](x)"}},
 		{"$2+f[x](y)$", []string{"2+f[x](y)"}},
 		{"$2 + f[x](y)$", []string{"2 + f[x](y)"}},
 		{"$2 f[x](y)^2$", []string{"2 f[x](y)^2"}},
 		{"$2 sin x/y [x](y)^2$", []string{"2 sin x/y [x](y)^2"}},
 		{"$2 /sin [x](y)^2$", []string{"2 /sin [x](y)^2"}},
 		{"$AB sin dx/dt [x](y)$", []string{"AB sin dx/dt [x](y)"}},
+		{"$AB arcsin dx/dt [x](y)^2$", []string{"AB arcsin dx/dt [x](y)^2"}},
+		{"$AB arccos dx/dt [x](y)^2$", []string{"AB arccos dx/dt [x](y)^2"}},
+		{"$AB arctan dx/dt [x](y)^2$", []string{"AB arctan dx/dt [x](y)^2"}},
 		{"$2! f[x](y)^2$", []string{"2! f[x](y)^2"}},
 		{"$2! [x](y)^2$", []string{"2! [x](y)^2"}},
 		{"$AB f[x](y)$", []string{"AB f[x](y)"}},
@@ -193,7 +199,7 @@ func checkRelativeShellLinkCases(t *testing.T) {
 		"Set $HOME/bin: see [guide](guide.md)",
 		"Set $HOME via [guide](guide.md)",
 		"设置 $HOME，见[指南](guide.md)。",
-		"设置 $HOME: 见[指南](guide.md)。",
+		"设置 $HOME：见[指南](guide.md)。",
 	} {
 		checkLinkWithoutMath(t, src, "guide.md")
 	}
@@ -244,6 +250,7 @@ func checkExtensionlessAndRejectedCloserCases(t *testing.T) {
 		"Use $φ[i](u.val)$per item",
 		"Use $矩阵[i](u.val)$per item",
 		"Use $AB 甲[i](u.val)$per item",
+		"Use $AB, 甲[i](x)$per item",
 		"Use $2 + f[i](x)$per item",
 	} {
 		if strings.Contains(marksani.Preview([]byte(src)), "math-inline") || strings.Contains(marksani.Render([]byte(src)), "math-inline") {

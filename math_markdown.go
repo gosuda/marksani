@@ -19,7 +19,7 @@ import (
 
 const (
 	maxInlineMathBytes = 4096
-	bareMathFuncs      = "|sin|cos|tan|cot|sec|csc|sinh|cosh|tanh|log|ln|lg|exp|lim|sup|inf|min|max|det|dim|ker|gcd|lcm|mod|arg|deg|"
+	bareMathFuncs      = "|sin|cos|tan|cot|sec|csc|sinh|cosh|tanh|coth|sech|csch|arcsin|arccos|arctan|arccot|arcsec|arccsc|arsinh|arcosh|artanh|arcsinh|arccosh|arctanh|log|ln|lg|exp|arg|deg|dim|ker|hom|det|gcd|lcm|mod|bmod|pmod|Pr|lim|limsup|liminf|sup|inf|max|min|argmax|argmin|sgn|"
 )
 
 var (
@@ -33,6 +33,7 @@ type bridgeSpec struct {
 	leadFn       func([]byte) int
 	shellLead    bool
 	explicitStop bool
+	cjkStop      bool
 }
 
 type displayMathNode struct {
@@ -889,7 +890,19 @@ func canAttachCJKLink(prefix []byte, spec bridgeSpec) bool {
 	if n == 0 || n >= len(prefix) {
 		return false
 	}
-	return !isHTMLSpace(prefix[n]) || hasNonMathProseWord(prefix[n:])
+	return hasCJKStopPunct(prefix[n:]) || hasNonMathProseWord(prefix[n:])
+}
+
+func hasCJKStopPunct(tail []byte) bool {
+	punct := tail[:skipProseStopPunct(tail)]
+	for len(punct) > 0 {
+		r, size := utf8.DecodeRune(punct)
+		if r >= 0x3000 {
+			return true
+		}
+		punct = punct[size:]
+	}
+	return false
 }
 
 func endsAtOpenGroup(tail []byte) bool {
@@ -906,15 +919,16 @@ func hasTokenProseBridge(prefix []byte, spec bridgeSpec, allowPunctOnly bool) bo
 		return false
 	}
 	spec.explicitStop = !isHTMLSpace(prefix[n])
+	spec.cjkStop = hasCJKStopPunct(prefix[n:])
 	rest, ok := trimBridgeStart(prefix[n:])
 	if !ok || !isBridgeSafe(rest, spec) {
 		return false
 	}
-	return allowPunctOnly || hasProseWord(rest) || hasExplicitCJKCue(rest, spec.explicitStop)
+	return allowPunctOnly || hasProseWord(rest) || hasExplicitCJKCue(rest, spec.cjkStop)
 }
 
-func hasExplicitCJKCue(rest []byte, explicitStop bool) bool {
-	return explicitStop && endsWithCJKRune(bytes.TrimRight(rest, " \t"))
+func hasExplicitCJKCue(rest []byte, cjkStop bool) bool {
+	return cjkStop && endsWithCJKRune(bytes.TrimRight(rest, " \t"))
 }
 
 func trimBridgeStart(tail []byte) ([]byte, bool) {
@@ -1019,7 +1033,7 @@ func isSlashInPath(rest []byte, i int, spec bridgeSpec) bool {
 	if isUnambiguousPathToken(tok) {
 		return true
 	}
-	return spec.shellLead && allowsContextualShellPath(rest[:start], tok, spec.explicitStop)
+	return spec.shellLead && allowsContextualShellPath(rest[:start], tok, spec)
 }
 
 func trimPathToken(raw []byte) []byte {
@@ -1042,12 +1056,16 @@ func isUnambiguousPathToken(tok []byte) bool {
 	return (tok[0] == '/' && bytes.IndexByte(tok[1:], '/') > 0) || hasRelativeDotPath(tok)
 }
 
-func allowsContextualShellPath(before, tok []byte, explicitStop bool) bool {
-	hasLeadWord := hasNonMathProseWord(before) || hasExplicitCJKCue(before, explicitStop)
+func allowsContextualShellPath(before, tok []byte, spec bridgeSpec) bool {
+	hasLeadWord := hasNonMathProseWord(before) || hasExplicitCJKCue(before, spec.cjkStop)
 	if tok[0] == '/' {
-		return explicitStop || hasLeadWord
+		return spec.explicitStop || hasLeadWord
 	}
-	return hasLeadWord && isBareRelativePath(tok)
+	return hasLeadWord && isBareRelativePath(tok) && !isLeibnizQuotient(tok)
+}
+
+func isLeibnizQuotient(tok []byte) bool {
+	return len(tok) == 5 && tok[0] == 'd' && isASCIIAlpha(tok[1]) && tok[2] == '/' && tok[3] == 'd' && isASCIIAlpha(tok[4])
 }
 
 func isBareRelativePath(tok []byte) bool {
@@ -1157,7 +1175,7 @@ func isLowerProseRun(word []byte) bool {
 }
 
 func isBareMathFuncName(word []byte) bool {
-	return len(word) <= 4 && strings.Contains(bareMathFuncs, "|"+string(word)+"|")
+	return strings.Contains(bareMathFuncs, "|"+string(word)+"|")
 }
 
 func leadingAmountLen(body []byte) int {
