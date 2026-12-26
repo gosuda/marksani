@@ -69,6 +69,11 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$x+$y+$z$", []string{"z"}},
 		{"Set $HOME to $5 and $x$", []string{"x"}},
 		{"Pay $5 [guide](https://example.org \"Run `setup` from bash$\")", nil},
+		{"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\") ($x$)", []string{"x"}},
+		{"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\") and $x$", []string{"x"}},
+		{"[guide][ref]($x$)\n\n[ref]: /guide", []string{"x"}},
+		{"[guide][]($x$)\n\n[guide]: https://example.org", []string{"x"}},
+		{"[outer [ref]]($x$)\n\n[ref]: https://example.org", []string{"x"}},
 	} {
 		checkRootMathFormulas(t, tc.src, tc.wantMath)
 	}
@@ -93,14 +98,40 @@ func checkRootMathFormulas(t *testing.T, src string, want []string) {
 	}
 }
 
-func TestPriceBeforeDollarLinkTitleKeepsLink(t *testing.T) {
-	const src = "Pay $5 [guide](https://example.org \"Run `setup` from bash$\")"
-	got := marksani.Render([]byte(src))
-	if !strings.Contains(got, `<a href="https://example.org"`) || !strings.Contains(got, `>guide</a>`) {
-		t.Fatalf("link swallowed by price-like math: %q", got)
+func TestPriceAndShellVarBeforeDollarLinkTitleKeepLinksAndMath(t *testing.T) {
+	for _, src := range []string{
+		"Pay $5 [guide](https://example.org \"Run `setup` from bash$\")",
+		"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\")",
+	} {
+		checkLinkWithoutMath(t, src)
 	}
-	if strings.Contains(got, `math-inline`) {
-		t.Fatalf("price and link title became inline math: %q", got)
+	for _, src := range []string{
+		"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\")($x$)",
+		"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\") and $x$",
+		"[guide][ref]($x$)\n\n[ref]: https://example.org",
+	} {
+		checkLinkWithTrailingMath(t, src)
+	}
+}
+
+func checkLinkWithoutMath(t *testing.T, src string) {
+	t.Helper()
+	for _, got := range []string{marksani.Render([]byte(src)), marksani.Preview([]byte(src))} {
+		if !strings.Contains(got, `<a href="https://example.org"`) || strings.Contains(got, `math-inline`) {
+			t.Fatalf("unexpected output for %q: %q", src, got)
+		}
+	}
+	if len(marksani.PreviewBlocks([]byte(src))[0].Runs) < 2 {
+		t.Fatalf("PreviewBlocks(%q) lost link boundary: %+v", src, marksani.PreviewBlocks([]byte(src)))
+	}
+}
+
+func checkLinkWithTrailingMath(t *testing.T, src string) {
+	t.Helper()
+	for _, got := range []string{marksani.Render([]byte(src)), marksani.Preview([]byte(src))} {
+		if !strings.Contains(got, `<a href="https://example.org"`) || !strings.Contains(got, `<span class="math-inline">x</span>`) {
+			t.Fatalf("missing link or inline math for %q: %q", src, got)
+		}
 	}
 }
 

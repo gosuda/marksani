@@ -19,11 +19,23 @@ type tableRowSplit struct {
 	startsWithPipe bool
 }
 
+type bracketOpen struct {
+	labelStart int
+	isImage    bool
+}
+
+type inlineRangeScan struct {
+	code      [][2]int
+	linkTails [][2]int
+}
+
 type codeScanner struct {
 	line         []byte
+	offsets      []int
 	offset       int
 	tableRow     bool
-	brackets     []bool
+	fc           *fragmentContext
+	brackets     []bracketOpen
 	failed       map[int]bool
 	matched      [][2]int
 	linkTails    [][2]int
@@ -44,27 +56,29 @@ func isEscapedOutside(line []byte, minIdx, pos int) bool {
 }
 
 func matchedBacktickRanges(line []byte, offset int) [][2]int {
-	return scanCodeRanges(line, offset, false)
+	return scanCodeRanges(line, offset, false, nil)
 }
 
-type inlineRangeScan struct {
-	code      [][2]int
-	linkTails [][2]int
+func scanCodeRanges(line []byte, offset int, tableRow bool, fc *fragmentContext) [][2]int {
+	return scanInlineRanges(line, nil, offset, tableRow, fc).code
 }
 
-func scanCodeRanges(line []byte, offset int, tableRow bool) [][2]int {
-	return scanInlineRanges(line, offset, tableRow).code
-}
-
-func scanInlineRanges(line []byte, offset int, tableRow bool) inlineRangeScan {
+func scanInlineRanges(line []byte, offsets []int, offset int, tableRow bool, fc *fragmentContext) inlineRangeScan {
 	if bytes.IndexByte(line, '`') < 0 && bytes.IndexByte(line, '[') < 0 {
 		return inlineRangeScan{}
 	}
-	s := codeScanner{line: line, offset: offset, tableRow: tableRow}
+	s := codeScanner{line: line, offsets: offsets, offset: offset, tableRow: tableRow, fc: fc}
 	for pos := 0; pos < len(line); {
 		pos = s.step(pos)
 	}
 	return inlineRangeScan{code: s.matched, linkTails: s.linkTails}
+}
+
+func (s *codeScanner) srcSpan(start, end int) [2]int {
+	if s.offsets == nil {
+		return [2]int{s.offset + start, s.offset + end}
+	}
+	return [2]int{s.offsets[start], s.offsets[end-1] + 1}
 }
 
 func (s *codeScanner) step(pos int) int {
@@ -99,12 +113,12 @@ func (s *codeScanner) stepBracketOrPipe(pos int) int {
 		return pos + 1
 	case '!':
 		if pos+1 < len(s.line) && s.line[pos+1] == '[' {
-			s.brackets = append(s.brackets, true)
+			s.brackets = append(s.brackets, bracketOpen{labelStart: pos + 2, isImage: true})
 			return pos + 2
 		}
 		return pos + 1
 	case '[':
-		s.brackets = append(s.brackets, false)
+		s.brackets = append(s.brackets, bracketOpen{labelStart: pos + 1})
 		return pos + 1
 	default:
 		return s.stepCloseBracket(pos)
@@ -115,27 +129,69 @@ func (s *codeScanner) stepCloseBracket(pos int) int {
 	if len(s.brackets) == 0 {
 		return pos + 1
 	}
-	isImage := s.brackets[len(s.brackets)-1]
+	open := s.brackets[len(s.brackets)-1]
 	s.brackets = s.brackets[:len(s.brackets)-1]
+	if end, ok := s.tryInlineLinkTail(pos, open.isImage); ok {
+		return end
+	}
+	return s.tryReferenceLinkTail(pos, open)
+}
+
+func (s *codeScanner) tryInlineLinkTail(pos int, isImage bool) (int, bool) {
 	if pos+1 >= len(s.line) || s.line[pos+1] != '(' {
-		return pos + 1
+		return 0, false
 	}
 	end, ok := closedInlineDestEnd(s.line, pos+2, s.cellLimit(pos+1))
 	if !ok {
-		return pos + 1
+		return 0, false
 	}
-	s.linkTails = append(s.linkTails, [2]int{s.offset + pos + 1, s.offset + end})
+	s.linkTails = append(s.linkTails, s.srcSpan(pos+1, end))
 	if !isImage {
 		s.dropLinkBrackets()
 	}
-	return end
+	return end, true
+}
+
+func (s *codeScanner) tryReferenceLinkTail(pos int, open bracketOpen) int {
+	if s.fc == nil {
+		return pos + 1
+	}
+	limit := s.cellLimit(pos + 1)
+	if pos+1 < limit && s.line[pos+1] == '[' {
+		if refEnd, ok := findRefLabelClose(s.line[:limit], pos+2); ok {
+			return s.finishExplicitRefTail(pos, refEnd, open)
+		}
+	}
+	if hasDefinedRef(s.line[open.labelStart:pos], s.fc) {
+		s.recordResolvedRef(pos, pos+1, open.isImage)
+	}
+	return pos + 1
+}
+
+func (s *codeScanner) finishExplicitRefTail(pos, refEnd int, open bracketOpen) int {
+	raw := s.line[pos+2 : refEnd]
+	if refEnd == pos+2 {
+		raw = s.line[open.labelStart:pos]
+	}
+	if !hasDefinedRef(raw, s.fc) {
+		return pos + 1
+	}
+	s.recordResolvedRef(pos+1, refEnd+1, open.isImage)
+	return refEnd + 1
+}
+
+func (s *codeScanner) recordResolvedRef(start, end int, isImage bool) {
+	s.linkTails = append(s.linkTails, s.srcSpan(start, end))
+	if !isImage {
+		s.dropLinkBrackets()
+	}
 }
 
 func (s *codeScanner) dropLinkBrackets() {
 	kept := s.brackets[:0]
-	for _, img := range s.brackets {
-		if img {
-			kept = append(kept, true)
+	for _, b := range s.brackets {
+		if b.isImage {
+			kept = append(kept, b)
 		}
 	}
 	s.brackets = kept
@@ -283,7 +339,7 @@ func closedOpenTagLen(sub []byte) int {
 		i++
 	}
 	for i < len(sub) {
-		ws := skipHTMLSpaces(sub, i)
+		ws := skipInlineSpaces(sub, i, len(sub))
 		if end := openTagCloseLen(sub, ws); end > 0 {
 			return end
 		}
@@ -314,11 +370,11 @@ func stepClosedTagAttr(sub []byte, beforeWS, pos int) (int, bool) {
 	for i < len(sub) && isAttrNameByte(sub[i]) {
 		i++
 	}
-	eq := skipHTMLSpaces(sub, i)
+	eq := skipInlineSpaces(sub, i, len(sub))
 	if eq >= len(sub) || sub[eq] != '=' {
 		return i, true
 	}
-	return consumeClosedAttrVal(sub, skipHTMLSpaces(sub, eq+1))
+	return consumeClosedAttrVal(sub, skipInlineSpaces(sub, eq+1, len(sub)))
 }
 
 func consumeClosedAttrVal(sub []byte, pos int) (int, bool) {
@@ -340,25 +396,14 @@ func consumeClosedAttrVal(sub []byte, pos int) (int, bool) {
 }
 
 func closedAutolinkLen(sub []byte) int {
-	end := bytes.IndexByte(sub[1:], '>')
-	if end <= 0 {
+	stop := parser.ScanEmail(sub[1:])
+	if stop < 0 {
+		stop = parser.ScanURL(sub[1:])
+	}
+	if stop < 0 || 1+stop >= len(sub) || sub[1+stop] != '>' {
 		return 0
 	}
-	if !isClosedAutolinkInner(sub[1 : 1+end]) {
-		return 0
-	}
-	return end + 2
-}
-
-func isClosedAutolinkInner(inner []byte) bool {
-	if !bytes.ContainsAny(inner, ":@") || !isPlausibleAutolink(inner, ' ') {
-		return false
-	}
-	if bytes.IndexByte(inner, ':') >= 0 {
-		return true
-	}
-	_, domain, ok := bytes.Cut(inner, []byte("@"))
-	return ok && len(domain) > 0 && !bytes.HasSuffix(domain, []byte("-")) && !bytes.HasSuffix(domain, []byte("."))
+	return stop + 2
 }
 
 func (s *codeScanner) stepBacktickRun(pos int) int {
@@ -375,7 +420,7 @@ func (s *codeScanner) stepBacktickRun(pos int) int {
 		return pos + n
 	}
 	end := closePos + n
-	s.matched = append(s.matched, [2]int{s.offset + pos, s.offset + end})
+	s.matched = append(s.matched, s.srcSpan(pos, end))
 	return end
 }
 
@@ -460,12 +505,12 @@ func trimWhitespaceSpan(src []byte, start, stop int) (int, int) {
 	return start, stop
 }
 
-func splitTableRow(src []byte, seg text.Segment) tableRowSplit {
+func splitTableRow(src []byte, seg text.Segment, fc *fragmentContext) tableRowSplit {
 	start, stop := trimWhitespaceSpan(src, seg.Start, seg.Stop)
 	if start >= stop {
 		return tableRowSplit{}
 	}
-	code := scanCodeRanges(src[start:stop], start, true)
+	code := scanCodeRanges(src[start:stop], start, true, fc)
 	leadPipe := isStructuralPipe(src, start, start, code)
 	trailPipe := stop-1 > start && isStructuralPipe(src, start, stop-1, code)
 	out := tableRowSplit{
@@ -552,12 +597,12 @@ func tryDelimiterCodePipeTable(p *ast.Paragraph, src []byte, fc *fragmentContext
 		if len(aligns) == 0 {
 			continue
 		}
-		head := splitTableRow(src, lines[i-1])
+		head := splitTableRow(src, lines[i-1], fc)
 		if !validDelimiterHeader(head, len(aligns)) {
 			return true
 		}
 		fc.addTableCells(len(aligns) * (len(lines) - i))
-		rows := collectBodySplits(src, lines[i+1:])
+		rows := collectBodySplits(src, lines[i+1:], fc)
 		table := buildTableAST(lines[i-1:], head.cells, rows, aligns)
 		fc.customTables = append(fc.customTables, table)
 		replaceParagraphTail(p, lines, i-1, table)
@@ -573,10 +618,10 @@ func validDelimiterHeader(head tableRowSplit, columns int) bool {
 	return len(head.cells) > 0 && len(head.cells) <= columns
 }
 
-func collectBodySplits(src []byte, bodyLines []text.Segment) [][]text.Segment {
+func collectBodySplits(src []byte, bodyLines []text.Segment, fc *fragmentContext) [][]text.Segment {
 	rows := make([][]text.Segment, len(bodyLines))
 	for i, seg := range bodyLines {
-		rows[i] = splitTableRow(src, seg).cells
+		rows[i] = splitTableRow(src, seg, fc).cells
 	}
 	return rows
 }
@@ -586,13 +631,13 @@ func tryFrontierPartialTable(p *ast.Paragraph, src []byte, fc *fragmentContext) 
 	if len(lines) < 2 || !segmentReachesFrontier(src, lines[len(lines)-1], fc.frontier) {
 		return
 	}
-	startIdx := findPipeTableStart(src, lines)
+	startIdx := findPipeTableStart(src, lines, fc)
 	if startIdx < 0 {
 		return
 	}
-	head := splitTableRow(src, lines[startIdx])
+	head := splitTableRow(src, lines[startIdx], fc)
 	columns := len(head.cells)
-	rows, ok := collectPartialBodyRows(src, lines[startIdx+1:], columns)
+	rows, ok := collectPartialBodyRows(src, lines[startIdx+1:], columns, fc)
 	if !ok {
 		return
 	}
@@ -603,12 +648,12 @@ func tryFrontierPartialTable(p *ast.Paragraph, src []byte, fc *fragmentContext) 
 	replaceParagraphTail(p, lines, startIdx, table)
 }
 
-func findPipeTableStart(src []byte, lines []text.Segment) int {
+func findPipeTableStart(src []byte, lines []text.Segment, fc *fragmentContext) int {
 	for i := 0; i+1 < len(lines); i++ {
 		if width, _ := util.IndentWidth(lines[i].Bytes(src), 0); width > 3 {
 			continue
 		}
-		head := splitTableRow(src, lines[i])
+		head := splitTableRow(src, lines[i], fc)
 		if head.pipeFramedHead && len(head.cells) >= 2 {
 			return i
 		}
@@ -616,13 +661,13 @@ func findPipeTableStart(src []byte, lines []text.Segment) int {
 	return -1
 }
 
-func collectPartialBodyRows(src []byte, bodyLines []text.Segment, columns int) ([][]text.Segment, bool) {
+func collectPartialBodyRows(src []byte, bodyLines []text.Segment, columns int, fc *fragmentContext) ([][]text.Segment, bool) {
 	rows := make([][]text.Segment, len(bodyLines))
 	for i, seg := range bodyLines {
 		if width, _ := util.IndentWidth(seg.Bytes(src), 0); width > 3 {
 			return nil, false
 		}
-		split := splitTableRow(src, seg)
+		split := splitTableRow(src, seg, fc)
 		if !split.startsWithPipe || len(split.cells) == 0 || len(split.cells) > columns {
 			return nil, false
 		}

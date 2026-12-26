@@ -269,14 +269,38 @@ func (pc *fragmentContext) blockInlineRanges(parent ast.Node, src []byte) inline
 	if pc.inlineRanges == nil {
 		pc.inlineRanges = make(map[ast.Node]inlineRangeScan)
 	}
-	var ranges inlineRangeScan
-	if lines := nodeSource(parent); len(lines) > 0 {
-		first := lines[0].Start
-		last := lines[len(lines)-1].Stop
-		ranges = scanInlineRanges(src[first:last], first, false)
-	}
+	buf, offsets, offset := collectBlockBytes(parent, src)
+	ranges := scanInlineRanges(buf, offsets, offset, false, pc)
 	pc.inlineRanges[parent] = ranges
 	return ranges
+}
+
+func collectBlockBytes(parent ast.Node, src []byte) ([]byte, []int, int) {
+	lines := nodeSource(parent)
+	if len(lines) == 0 {
+		return nil, nil, 0
+	}
+	if contiguousSegments(lines) {
+		return src[lines[0].Start:lines[len(lines)-1].Stop], nil, lines[0].Start
+	}
+	var buf []byte
+	var offsets []int
+	for _, seg := range lines {
+		for i := seg.Start; i < seg.Stop; i++ {
+			buf = append(buf, src[i])
+			offsets = append(offsets, i)
+		}
+	}
+	return buf, offsets, 0
+}
+
+func contiguousSegments(lines []text.Segment) bool {
+	for i := 1; i < len(lines); i++ {
+		if lines[i].Start != lines[i-1].Stop {
+			return false
+		}
+	}
+	return true
 }
 
 func (pc *fragmentContext) blockCode(parent ast.Node, src []byte) [][2]int {
@@ -291,6 +315,17 @@ func (pc *fragmentContext) codeWindow(parent ast.Node, src []byte, base, lineLen
 		}
 	}
 	return lineLen, false
+}
+
+func (pc *fragmentContext) dollarWindow(parent ast.Node, src []byte, base, lineLen int) (int, bool) {
+	scanLen, blocked := pc.codeWindow(parent, src, base, lineLen)
+	stop := base + lineLen
+	for _, r := range pc.blockInlineRanges(parent, src).linkTails {
+		if r[0] > base {
+			return min(scanLen, max(0, min(r[0], stop)-base)), true
+		}
+	}
+	return scanLen, blocked
 }
 
 func (pc *fragmentContext) markInvalidDollar(pos int) {
@@ -518,7 +553,6 @@ type inlineMathScan struct {
 	content    []byte
 	scanLen    int
 	beforeCode bool
-	linkTails  [][2]int
 	seg        text.Segment
 	block      text.Reader
 	fc         *fragmentContext
@@ -530,16 +564,16 @@ func (inlineMathParser) Parse(parent ast.Node, block text.Reader, pc parser.Cont
 	line, seg := block.PeekLine()
 	fc := pc.(*fragmentContext)
 	content := bytes.TrimRight(line, "\r\n")
-	scanLen, beforeCode := fc.codeWindow(parent, block.Source(), seg.Start, len(content))
 	if line[0] == '\\' {
+		scanLen, _ := fc.codeWindow(parent, block.Source(), seg.Start, len(content))
 		return parseParenInlineMath(content[:scanLen], seg.Start, block)
 	}
+	scanLen, blocked := fc.dollarWindow(parent, block.Source(), seg.Start, len(content))
 	scan := inlineMathScan{
 		parent:     parent,
 		content:    content,
 		scanLen:    scanLen,
-		beforeCode: beforeCode,
-		linkTails:  fc.blockInlineRanges(parent, block.Source()).linkTails,
+		beforeCode: blocked,
 		seg:        seg,
 		block:      block,
 		fc:         fc,
@@ -618,7 +652,7 @@ func eligibleDollarFirst(content []byte, before rune) (rune, bool) {
 }
 
 func (s inlineMathScan) parseDigit(window []byte) ast.Node {
-	closeIdx := s.nextUnescapedDollarOutsideLinkTail(window, 1)
+	closeIdx := nextUnescapedDollar(window, 1)
 	if closeIdx < 0 {
 		return nil
 	}
@@ -635,7 +669,7 @@ func (s inlineMathScan) parseDigit(window []byte) ast.Node {
 }
 
 func (s inlineMathScan) parseAlpha(window []byte) ast.Node {
-	if closeIdx := s.nextUnescapedDollarOutsideLinkTail(window, 1); closeIdx >= 0 {
+	if closeIdx := nextUnescapedDollar(window, 1); closeIdx >= 0 {
 		return s.finishClosedAlpha(closeIdx)
 	}
 	if s.beforeCode || s.fc.inProtectedLabel(s.parent, s.seg.Start) {
@@ -691,27 +725,6 @@ func nextUnescapedDollar(window []byte, from int) int {
 		}
 	}
 	return -1
-}
-
-func (s inlineMathScan) nextUnescapedDollarOutsideLinkTail(window []byte, from int) int {
-	for {
-		idx := nextUnescapedDollar(window, from)
-		if idx < 0 {
-			return -1
-		}
-		abs := s.seg.Start + idx
-		inside := false
-		for _, r := range s.linkTails {
-			if abs >= r[0] && abs < r[1] {
-				inside = true
-				break
-			}
-		}
-		if !inside {
-			return idx
-		}
-		from = idx + 1
-	}
 }
 
 func hasUnescapedDollar(body []byte) bool {
