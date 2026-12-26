@@ -30,6 +30,7 @@ type inlineRangeScan struct {
 	links        [][2]int
 	linksByStart [][2]int
 	linkTails    [][2]int
+	angles       [][2]int
 }
 
 const (
@@ -53,6 +54,7 @@ type codeScanner struct {
 	matched      [][2]int
 	links        [][2]int
 	linkTails    [][2]int
+	angles       [][2]int
 	nextCloser   [numCachedClosers]int
 	cellEnd      int
 	cellEndValid bool
@@ -82,7 +84,7 @@ func scanCodeRanges(line []byte, offset int, tableRow bool, fc *fragmentContext)
 }
 
 func scanInlineRanges(line []byte, offsets []int, offset int, tableRow bool, fc *fragmentContext) inlineRangeScan {
-	if bytes.IndexByte(line, '`') < 0 && (tableRow || bytes.IndexByte(line, '[') < 0) {
+	if !hasInlineRangeTrigger(line, tableRow) {
 		return inlineRangeScan{}
 	}
 	s := codeScanner{line: line, offsets: offsets, offset: offset, tableRow: tableRow, fc: fc}
@@ -94,7 +96,15 @@ func scanInlineRanges(line []byte, offsets []int, offset int, tableRow bool, fc 
 		links:        s.links,
 		linksByStart: orderSpansByStart(s.links),
 		linkTails:    s.linkTails,
+		angles:       s.angles,
 	}
+}
+
+func hasInlineRangeTrigger(line []byte, tableRow bool) bool {
+	if bytes.IndexByte(line, '`') >= 0 {
+		return true
+	}
+	return !tableRow && bytes.ContainsAny(line, "[<")
 }
 
 func orderSpansByStart(spans [][2]int) [][2]int {
@@ -325,6 +335,9 @@ func (s *codeScanner) stepAngleSpan(pos int) int {
 		return pos + 1
 	}
 	if n := s.closedAngleSpanLen(pos, limit); n > 0 {
+		if !s.tableRow {
+			s.angles = append(s.angles, s.srcSpan(pos, pos+n))
+		}
 		return pos + n
 	}
 	return pos + 1
@@ -351,12 +364,29 @@ func (s *codeScanner) closedHTMLLen(pos, limit int) int {
 		return s.suffixSpanLen(pos, limit, 2, closerPI, "?>")
 	case '!':
 		return s.closedBangHTMLLen(pos, limit)
+	case '/':
+		return closedCloseTagLen(sub)
 	default:
 		if !isASCIIAlpha(sub[1]) {
 			return 0
 		}
 		return s.closedOpenTagLen(pos, limit)
 	}
+}
+
+func closedCloseTagLen(sub []byte) int {
+	if len(sub) < 4 || !isASCIIAlpha(sub[2]) {
+		return 0
+	}
+	i := 3
+	for i < len(sub) && isTagNameByte(sub[i]) {
+		i++
+	}
+	ws := skipInlineSpaces(sub, i, len(sub))
+	if ws < len(sub) && sub[ws] == '>' {
+		return ws + 1
+	}
+	return 0
 }
 
 func (s *codeScanner) indexBeforeLimit(slot, from, limit int, pat string) int {

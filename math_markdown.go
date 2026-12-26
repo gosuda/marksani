@@ -788,25 +788,20 @@ func (s inlineMathScan) finishClosedAlpha(closeIdx int) ast.Node {
 }
 
 func (s inlineMathScan) validClosedAlpha(closeIdx, stop int, body []byte) bool {
-	if !validClosedInlineBody(s.content, closeIdx, body) || isShellVariable(body) {
+	if !validClosedInlineBody(s.content, closeIdx, body) || isShellVariable(body) || hasShellOpenIntroBridge(body) {
 		return false
 	}
-	return !s.bridgesToFormula(body, stop)
-}
-
-func (s inlineMathScan) bridgesToFormula(body []byte, stop int) bool {
-	if hasShellFormulaIntroBridge(body) {
-		before, cjk := splitFormulaIntro(body)
-		return !cjk || shellBridge.leadFn(before) != len(before) || s.startsSeparateClosedFormula(stop)
+	if hasShellCJKStopBridge(body) || hasShellTrailingCJKNote(body) {
+		return !s.startsSeparateFormula(stop)
 	}
-	return hasShellTrailingCJKNote(body) && s.startsSeparateClosedFormula(stop)
+	return true
 }
 
 func (s inlineMathScan) maybeRejectAlphaCloser(base, stop int, body []byte) {
 	if len(body) > maxInlineMathBytes || s.crossedRejectedLink(base, stop, shellBridge) {
 		return
 	}
-	if s.bridgesToFormula(body, stop) {
+	if hasShellFormulaIntroBridge(body) || hasShellTrailingCJKNote(body) {
 		return
 	}
 	s.fc.markInvalidDollar(stop)
@@ -895,18 +890,34 @@ func validShellCJKNoteTail(tail []byte) bool {
 }
 
 func hasShellFormulaIntroBridge(body []byte) bool {
+	return hasShellOpenIntroBridge(body) || hasShellCJKStopBridge(body)
+}
+
+func hasShellOpenIntroBridge(body []byte) bool {
 	if !endsAtFormulaIntro(body) {
 		return false
 	}
 	before, cjkStopIntro := splitFormulaIntro(body)
-	n := shellBridge.leadFn(before)
-	if n == 0 || (n == len(before) && !cjkStopIntro) || n > len(before) {
+	if cjkStopIntro {
 		return false
 	}
-	if n == len(before) {
-		return true
+	n := shellBridge.leadFn(before)
+	if n == 0 || n >= len(before) {
+		return false
 	}
 	return validShellIntroTail(before[n:])
+}
+
+func hasShellCJKStopBridge(body []byte) bool {
+	before, cjkStopIntro := splitFormulaIntro(body)
+	if !cjkStopIntro {
+		return false
+	}
+	n := shellBridge.leadFn(before)
+	if n == 0 || n > len(before) {
+		return false
+	}
+	return n == len(before) || validShellIntroTail(before[n:])
 }
 
 func splitFormulaIntro(body []byte) ([]byte, bool) {
@@ -1058,7 +1069,10 @@ func (s inlineMathScan) crossedClosedProseLink(base, stop int) bool {
 }
 
 func (s inlineMathScan) hasOpenProseLink(base int) bool {
-	stop := base + len(s.content)
+	return s.hasOpenProseLinkAt(base, s.seg.Start+len(s.content))
+}
+
+func (s inlineMathScan) hasOpenProseLinkAt(base, stop int) bool {
 	if s.crossedProseLinkTail(base, stop) {
 		return true
 	}
@@ -1142,6 +1156,42 @@ func (s inlineMathScan) hasProseLinkShape(link [2]int) bool {
 	return isProseStyledLinkTail(s.src[tail[0]:tail[1]])
 }
 
+func (s inlineMathScan) startsSeparateFormula(stop int) bool {
+	return s.startsSeparateClosedFormula(stop) || s.startsOpenFrontierFormula(stop)
+}
+
+func (s inlineMathScan) startsOpenFrontierFormula(stop int) bool {
+	if !s.canOpenFrontierAt(stop) {
+		return false
+	}
+	rel := stop - s.seg.Start
+	if rel < 0 || rel >= len(s.content) {
+		return false
+	}
+	tail := s.content[rel:]
+	first, ok := validLookaheadOpen(tail, s.runeBefore(stop))
+	if !ok || unicode.IsDigit(first) {
+		return false
+	}
+	trimmed, ok := openAlphaCandidate(tail, stop, s.fc)
+	if !ok || !canStartLookaheadFormula(first, trimmed) {
+		return false
+	}
+	return !s.hasOpenProseLinkAt(stop, s.seg.Start+len(s.content))
+}
+
+func (s inlineMathScan) canOpenFrontierAt(stop int) bool {
+	return s.fc.heal && !s.beforeCode && !s.fc.isInvalidDollar(stop) && !s.fc.inProtectedLabel(s.parent, stop)
+}
+
+func (s inlineMathScan) runeBefore(pos int) rune {
+	if pos <= 0 {
+		return 0
+	}
+	r, _ := utf8.DecodeLastRune(s.src[:pos])
+	return r
+}
+
 func (s inlineMathScan) startsSeparateClosedFormula(stop int) bool {
 	if s.fc.isInvalidDollar(stop) {
 		return false
@@ -1160,38 +1210,40 @@ func (s inlineMathScan) computeSeparateClosedFormula(stop int) bool {
 	if rel < 0 || rel >= end {
 		return false
 	}
-	var before rune
-	if stop > 0 {
-		before, _ = utf8.DecodeLastRune(s.src[:stop])
-	}
-	return s.hasClosedInlineFormulaAt(stop, s.content[rel:end], before)
+	return s.hasClosedInlineFormulaAt(stop, s.content[rel:end], s.runeBefore(stop))
 }
 
 func (s inlineMathScan) hasClosedInlineFormulaAt(stop int, tail []byte, before rune) bool {
-	window := tail[:min(len(tail), maxInlineMathBytes+2)]
-	first, ok := validLookaheadOpen(window, before)
+	first, ok := validLookaheadOpen(tail, before)
 	if !ok {
 		return false
 	}
-	closeIdx := s.nextFormulaCloser(stop, window)
+	closeIdx := s.nextFormulaCloser(stop, tail)
 	if closeIdx < 2 || !validClosedInlineBody(tail, closeIdx, tail[1:closeIdx]) {
 		return false
 	}
-	if s.crossedLookaheadLink(stop, stop+closeIdx) {
+	body := tail[1:closeIdx]
+	if !canStartLookaheadFormula(first, body) || s.crossedLookaheadSpan(stop, stop+closeIdx) {
 		return false
 	}
-	return validLookaheadBody(first, tail[1:closeIdx])
+	return validLookaheadBody(first, body)
+}
+
+func (s inlineMathScan) crossedLookaheadSpan(base, stop int) bool {
+	return s.crossedAngleSpan(base, stop) || s.crossedLookaheadLink(base, stop)
+}
+
+func (s inlineMathScan) crossedAngleSpan(base, stop int) bool {
+	angles := s.ranges.angles
+	idx := firstSpanStartAfter(angles, base)
+	return idx < len(angles) && angles[idx][0] < stop
 }
 
 func validLookaheadOpen(tail []byte, before rune) (rune, bool) {
 	if len(tail) < 3 || tail[1] == '$' {
 		return 0, false
 	}
-	first, ok := eligibleDollarFirst(tail, before)
-	if !ok || !canStartLookaheadFormula(first, tail[1:]) {
-		return 0, false
-	}
-	return first, true
+	return eligibleDollarFirst(tail, before)
 }
 
 func canStartLookaheadFormula(first rune, body []byte) bool {
@@ -1281,35 +1333,42 @@ func hasLetterOrDigit(body []byte) bool {
 }
 
 func (s inlineMathScan) nextFormulaCloser(base int, tail []byte) int {
-	scan := codeScanner{line: tail}
+	limit := min(len(tail), maxInlineMathBytes+2)
 	tails := newFollowingSpanCursor(s.ranges.linkTails, base)
-	for i := 1; i < len(tail); i++ {
-		if n := stepLookaheadSkip(&scan, i); n > 0 {
-			i += n
+	angles := newFollowingSpanCursor(s.ranges.angles, base)
+	for i := 1; i < limit; i++ {
+		if tail[i] == '\\' {
+			i++
 			continue
+		}
+		if s.startsFrontierIncompleteHTML(base, tail, i) {
+			return -1
 		}
 		if tail[i] != '$' {
 			continue
 		}
-		endPos, blocked := tails.skipEndAt(base + i)
-		if !blocked {
-			return i
+		if endPos, blocked := skipProtectedLookaheadDollar(&tails, &angles, base+i); blocked {
+			i = max(i, endPos-base-1)
+			continue
 		}
-		i = max(i, endPos-base-1)
+		return i
 	}
 	return -1
 }
 
-func stepLookaheadSkip(scan *codeScanner, i int) int {
-	if scan.line[i] == '\\' {
-		return 1
+func skipProtectedLookaheadDollar(tails, angles *spanCursor, pos int) (int, bool) {
+	if endPos, blocked := tails.skipEndAt(pos); blocked {
+		return endPos, true
 	}
-	if scan.line[i] == '<' {
-		if n := scan.closedAngleSpanLen(i, len(scan.line)); n > 0 {
-			return n - 1
-		}
+	return angles.skipEndAt(pos)
+}
+
+func (s inlineMathScan) startsFrontierIncompleteHTML(base int, tail []byte, i int) bool {
+	if !s.fc.heal || tail[i] != '<' || base+len(tail) != s.fc.frontier {
+		return false
 	}
-	return 0
+	before, _ := utf8.DecodeLastRune(tail[:i])
+	return isPlausibleIncompleteHTML(tail[i:], before)
 }
 
 func validProseLinkAfter(after []byte, hasCloser, nextFormula bool) bool {
