@@ -68,6 +68,8 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$x+$5+$2+1$", []string{"2+1"}},
 		{"$x+$y+$z$", []string{"z"}},
 		{"Set $HOME to $5 and $x$", []string{"x"}},
+		{"$AB: 数量(件数)$`price$`", []string{"AB: 数量(件数)"}},
+		{"Set $HOME for 1920×1080 output ($x$).", []string{"x"}},
 		{"Pay $5 [guide](https://example.org \"Run `setup` from bash$\")", nil},
 		{"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\") ($x$)", []string{"x"}},
 		{"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\") and $x$", []string{"x"}},

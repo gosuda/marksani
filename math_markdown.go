@@ -1040,14 +1040,15 @@ func (s inlineMathScan) isProseStyledLink(link [2]int, stop int) bool {
 
 func (s inlineMathScan) startsSeparateClosedFormula(stop int) bool {
 	rel := stop - s.seg.Start
-	if rel < 0 || rel >= len(s.content) {
+	end := min(len(s.content), s.scanLen)
+	if rel < 0 || rel >= end {
 		return false
 	}
 	var before rune
 	if stop > 0 {
 		before, _ = utf8.DecodeLastRune(s.src[:stop])
 	}
-	return hasClosedInlineFormulaAt(s.content[rel:], before)
+	return hasClosedInlineFormulaAt(s.content[rel:end], before)
 }
 
 func hasClosedInlineFormulaAt(tail []byte, before rune) bool {
@@ -1605,14 +1606,27 @@ func isBridgeSafe(rest []byte, spec bridgeSpec) bool {
 }
 
 func hasUnicodeMathSymbol(data []byte) bool {
-	for len(data) > 0 {
-		r, size := utf8.DecodeRune(data)
-		data = data[size:]
+	for i := 0; i < len(data); {
+		r, size := utf8.DecodeRune(data[i:])
 		if r >= 0x80 && unicode.Is(unicode.Sm, r) {
+			if r == '×' && digitSurroundedRune(data, i, size) {
+				i += size
+				continue
+			}
 			return true
 		}
+		i += size
 	}
 	return false
+}
+
+func digitSurroundedRune(data []byte, i, size int) bool {
+	if i == 0 || i+size >= len(data) {
+		return false
+	}
+	before, _ := utf8.DecodeLastRune(data[:i])
+	after, _ := utf8.DecodeRune(data[i+size:])
+	return unicode.IsDigit(before) && unicode.IsDigit(after)
 }
 
 func isDisallowedBridgeByte(rest []byte, i int, spec bridgeSpec) bool {
