@@ -2,7 +2,7 @@
 
 Marksani is at v0. A minor release may change the Go API and lists the changes here. A patch release keeps the blocks of every corpus input. `DialectRevision` changes whenever a role, limit, grade or healing rule changes; see [dialect.md](dialect.md).
 
-## Unreleased
+## v0.1.1
 
 ### Fixed
 
