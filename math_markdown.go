@@ -1063,10 +1063,24 @@ func hasClosedInlineFormulaAt(tail []byte, before rune) bool {
 		return false
 	}
 	body := tail[1:closeIdx]
+	if !hasLetterOrDigit(body) {
+		return false
+	}
 	if unicode.IsDigit(first) {
 		return hasDigitMathOp(body) && !numericProseBoundary(body)
 	}
 	return !isShellVariable(body)
+}
+
+func hasLetterOrDigit(body []byte) bool {
+	for len(body) > 0 {
+		r, size := utf8.DecodeRune(body)
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			return true
+		}
+		body = body[size:]
+	}
+	return false
 }
 
 func nextFormulaCloser(tail []byte) int {
@@ -1308,11 +1322,11 @@ func isAllowedPostLinkDash(data []byte, i int, leadsToFormula bool) bool {
 }
 
 func isProseWordHyphen(data []byte, i int, leadsToFormula bool) bool {
-	if isProseLetterHyphen(data, i) {
-		return true
-	}
 	if !leadsToFormula {
 		return false
+	}
+	if isProseLetterHyphen(data, i) {
+		return true
 	}
 	left, leftStart := letterRunBefore(data, i)
 	if len(left) == 0 || hasIdentByteBefore(data, leftStart) {
@@ -1525,7 +1539,7 @@ func stepIntervalBracket(prefix []byte, idx int, depth *int, sawSep bool) (bool,
 		}
 		return false, false
 	}
-	return true, sawSep && !hasNonMathProseWord(prefix[idx+1:])
+	return true, sawSep
 }
 
 func hasTokenProseBridge(prefix []byte, spec bridgeSpec, allowPunctOnly bool) bool {
@@ -1963,7 +1977,22 @@ func numericProseBoundary(body []byte) bool {
 		return hasNumericQuoteBridge(body[:len(body)-1])
 	}
 	r, _ := utf8.DecodeLastRune(body)
-	return r == ':' || endsAtFormulaIntro(body)
+	if r == ':' {
+		return true
+	}
+	before, cjkStop := splitFormulaIntro(body)
+	if cjkStop {
+		return hasAmountProseBridge(before)
+	}
+	return endsAtFormulaIntro(body)
+}
+
+func hasAmountProseBridge(prefix []byte) bool {
+	n := leadingAmountUnitLen(prefix)
+	if n > 0 && n == len(prefix) {
+		return true
+	}
+	return hasNumericQuoteBridge(prefix)
 }
 
 func hasNumericQuoteBridge(before []byte) bool {
