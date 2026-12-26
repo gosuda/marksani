@@ -123,6 +123,7 @@ func (s *Scanner) popHead(known int, final bool, last Proof, deferred bool, emit
 	n := cut.End - s.base
 	s.pending = s.pending[n:]
 	s.line -= n
+	s.blank = max(0, s.blank-n)
 	if s.opaqueUntil > 0 {
 		s.opaqueUntil -= n
 	}

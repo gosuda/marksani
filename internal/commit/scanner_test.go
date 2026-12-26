@@ -158,6 +158,23 @@ func TestExpiry(t *testing.T) {
 	}
 }
 
+func TestExpiryPreservesListSeparator(t *testing.T) {
+	const ref = "[x]\n\n"
+	for _, end := range []int{commit.Window - 1, commit.Window, commit.Window + 1} {
+		src := ref + "- " + strings.Repeat("a", end-len(ref+"- \n\n")) + "\n\nafterward\n"
+		cuts := verify(t, nil, src)
+		want := [...]int{len(ref), end, len(src)}
+		if len(cuts) != len(want) || cuts[0].Through != commit.Window {
+			t.Fatalf("list end %d: expected reference expiry at %d: %+v", end, commit.Window, cuts)
+		}
+		for i, proof := range [...]commit.Proof{commit.Separator, commit.Separator, commit.EOF} {
+			if cuts[i].End != want[i] || cuts[i].Proof != proof || cuts[i].Deferred {
+				t.Errorf("expected %s at %d: %+v", proof, want[i], cuts[i])
+			}
+		}
+	}
+}
+
 func TestForced(t *testing.T) {
 	const open = "````go\n"
 	prefix := open + strings.Repeat("a\n", (work.MaxRegionBytes-len(open))/2)

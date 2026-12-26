@@ -96,6 +96,43 @@ func TestPreviewLinksTheDefinitionThatSeals(t *testing.T) {
 	}
 }
 
+func TestReferenceExpiryKeepsFollowingParagraph(t *testing.T) {
+	const prefix, gap, list, overlap = "[x] ", "\n\n", "- b\n\n", 6
+	first := prefix + strings.Repeat("a", marksani.ReferenceWindow-len(prefix+gap+list)-overlap)
+	last := strings.Repeat("c", 16)
+	src := []byte(first + gap + list + last + "\n")
+	want := []struct {
+		kind  marksani.BlockKind
+		start int
+		text  string
+	}{
+		{marksani.Paragraph, 0, first},
+		{marksani.UnorderedList, len(first) + len(gap), "b"},
+		{marksani.Paragraph, len(src) - len(last) - 1, last},
+	}
+	for _, cut := range []int{len(src), marksani.ReferenceWindow} {
+		var d delivery
+		feedBlocks(t, &d, src[:cut])
+		d.Preview()
+		if cut < len(src) {
+			feedBlocks(t, &d, src[cut:])
+		}
+		d.Finish()
+		got := content(d.sealed)
+		if len(got) != len(want) || len(linkTargets(got)) != 0 {
+			t.Fatalf("cut %d: got %d blocks, links %v; want three unlinked blocks", cut, len(got), linkTargets(got))
+		}
+		for i, w := range want {
+			b := got[i]
+			var text strings.Builder
+			visitRuns(b, func(r marksani.Run) { text.WriteString(r.Text) })
+			if b.Kind != w.kind || b.Span.Start != w.start || text.String() != w.text {
+				t.Fatalf("cut %d, block %d: got %s at %d with %.32q, want %s at %d with %.32q", cut, i, b.Kind, b.Span.Start, text.String(), w.kind, w.start, w.text)
+			}
+		}
+	}
+}
+
 func TestSealingPatchTailUsesNoLaterDefinition(t *testing.T) {
 	var d delivery
 	feedBlocks(t, &d, []byte("[z]\n\nsee [y] [w]"))
