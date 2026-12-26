@@ -74,10 +74,3 @@ func prepareImageLabels(src []byte, doc ast.Node) error {
 		return ast.WalkSkipChildren, nil
 	})
 }
-
-// Match both table transformers' header checks. A short header is padded to
-// the delimiter width. Skip the cell budget only when both the code-aware
-// splitter and Goldmark's parseRow provably reject the header as overlong.
-func headerTooWide(line []byte, columns int) bool {
-	return min(countTableRowCells(line), goldmarkRowCells(line)) > columns
-}

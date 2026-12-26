@@ -68,6 +68,106 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$x+$5+$2+1$", []string{"2+1"}},
 		{"$x+$y+$z$", []string{"z"}},
 		{"Set $HOME to $5 and $x$", []string{"x"}},
+		{"Pay $5 [guide](https://example.org \"Run `setup` from bash$\")", nil},
+		{"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\") ($x$)", []string{"x"}},
+		{"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\") and $x$", []string{"x"}},
+		{"[guide][ref]($x$)\n\n[ref]: /guide", []string{"x"}},
+		{"[guide][]($x$)\n\n[guide]: https://example.org", []string{"x"}},
+		{"[outer [ref]]($x$)\n\n[ref]: https://example.org", []string{"x"}},
+		{"$f[x](y)$", []string{"f[x](y)"}},
+		{"$dp[i](u.val)$", []string{"dp[i](u.val)"}},
+		{"$φ[i](u.val)$", []string{"φ[i](u.val)"}},
+		{"$α₁[i](u.val)$", []string{"α₁[i](u.val)"}},
+		{"$矩阵[i](u.val)$", []string{"矩阵[i](u.val)"}},
+		{"$AB 甲 [i](x)$", []string{"AB 甲 [i](x)"}},
+		{"$AB 甲[i](u.val)$", []string{"AB 甲[i](u.val)"}},
+		{"$AB, 甲[i](x)$", []string{"AB, 甲[i](x)"}},
+		{"$AB, 甲 [i](x)$", []string{"AB, 甲 [i](x)"}},
+		{"$PATH: 甲[i](x)$", []string{"PATH: 甲[i](x)"}},
+		{"$PATH: 甲[i](u.val)$", []string{"PATH: 甲[i](u.val)"}},
+		{"$AB: 甲[idx](val)^2$", []string{"AB: 甲[idx](val)^2"}},
+		{"$AB: 甲[idx](u.val)^2$", []string{"AB: 甲[idx](u.val)^2"}},
+		{"$AB: 甲[idx](val)$", []string{"AB: 甲[idx](val)"}},
+		{"$AB: 甲[idx](val) + 1$", []string{"AB: 甲[idx](val) + 1"}},
+		{"$AB: 甲[idx](val) - 1$", []string{"AB: 甲[idx](val) - 1"}},
+		{"$AB: 甲[idx](val) - (x + 1)$", []string{"AB: 甲[idx](val) - (x + 1)"}},
+		{"$AB: 甲[idx](val)(x-y)$", []string{"AB: 甲[idx](val)(x-y)"}},
+		{"$2+f[x](y)$", []string{"2+f[x](y)"}},
+		{"$2 + f[x](y)$", []string{"2 + f[x](y)"}},
+		{"$2 f[x](y)^2$", []string{"2 f[x](y)^2"}},
+		{"$2 sin x/y [x](y)^2$", []string{"2 sin x/y [x](y)^2"}},
+		{"$2 /sin [x](y)^2$", []string{"2 /sin [x](y)^2"}},
+		{"$AB sin dx/dt [x](y)$", []string{"AB sin dx/dt [x](y)"}},
+		{"$AB arcsin dx/dt [x](y)^2$", []string{"AB arcsin dx/dt [x](y)^2"}},
+		{"$AB arccos dx/dt [x](y)^2$", []string{"AB arccos dx/dt [x](y)^2"}},
+		{"$AB arctan dx/dt [x](y)^2$", []string{"AB arctan dx/dt [x](y)^2"}},
+		{"$AB dx/dt [x](y)^2$", []string{"AB dx/dt [x](y)^2"}},
+		{"$AB dx dV/dt [x](y)^2$", []string{"AB dx dV/dt [x](y)^2"}},
+		{"$AB dP/dT [x](y)^2$", []string{"AB dP/dT [x](y)^2"}},
+		{"$2! f[x](y)^2$", []string{"2! f[x](y)^2"}},
+		{"$2! [x](y)^2$", []string{"2! [x](y)^2"}},
+		{"$AB f[x](y)$", []string{"AB f[x](y)"}},
+		{"$AB [x](y)$", []string{"AB [x](y)"}},
+		{"$AB/x f[x](y)$", []string{"AB/x f[x](y)"}},
+		{"$AB/x [z](y)$", []string{"AB/x [z](y)"}},
+		{"$AB a/bc [x](y)$", []string{"AB a/bc [x](y)"}},
+		{"$AB, f[x](y)$", []string{"AB, f[x](y)"}},
+		{"$AB, [x](y)$", []string{"AB, [x](y)"}},
+		{"$AB: [x](y)$", []string{"AB: [x](y)"}},
+		{"$PATH: f[x](y)$", []string{"PATH: f[x](y)"}},
+		{"$FN! f[x](y)$", []string{"FN! f[x](y)"}},
+		{"$FN! [x](y)$", []string{"FN! [x](y)"}},
+		{"$LHS = f[x](y)$", []string{"LHS = f[x](y)"}},
+		{"$LHS := f[x](y)$", []string{"LHS := f[x](y)"}},
+		{"$LHS:=f[x](y)$", []string{"LHS:=f[x](y)"}},
+		{"Set $PATH: see [guide](guide.md) ($x$).", []string{"x"}},
+		{"Set $PATH: see [guide](guide.md)($x$).", []string{"x"}},
+		{"Set $HOME/bin: see [guide](guide.md) ($x$).", []string{"x"}},
+		{"Set $HOME/bin: see [guide](guide.md)($x$).", []string{"x"}},
+		{"Set $HOME via [guide](overview) ($\\alpha$).", []string{"\\alpha"}},
+		{"Set $HOME via [guide](overview)($x$).", []string{"x"}},
+		{"Set $PATH for non-[POSIX](overview) ($\\alpha$).", []string{"\\alpha"}},
+		{"Check $HOME! See [guide](overview) ($\\alpha$).", []string{"\\alpha"}},
+		{"Cost $5($x$).", []string{"x"}},
+		{"Cost $5/item ($x$).", []string{"x"}},
+		{"Cost $5/day ($x$).", []string{"x"}},
+		{"Set $HOME ($x$).", []string{"x"}},
+		{"Set $HOME: [guide](overview) ($x$).", []string{"x"}},
+		{"Set $HOME: [guide](overview) ($\\alpha$).", []string{"\\alpha"}},
+		{"Set $PATH: see /usr/bin [guide](overview) ($\\alpha$).", []string{"\\alpha"}},
+		{"Set $PATH: /usr/bin [guide](overview) ($x$).", []string{"x"}},
+		{"Set $PATH: see ./bin [guide](overview) ($x$).", []string{"x"}},
+		{"Set $PATH: see /etc [guide](overview) ($x$).", []string{"x"}},
+		{"Set $PATH: see docs/setup [guide](overview) ($x$).", []string{"x"}},
+		{"Set $PATH: see /opt/go-1.22 [guide](overview) ($x$).", []string{"x"}},
+		{"Set $PATH to db/dl/ [guide](overview) ($x$).", []string{"x"}},
+		{"参考 $HOME: 详见[指南](guide.md) ($x$)。", []string{"x"}},
+		{"参考 $HOME: 详见[指南](overview) ($x$)。", []string{"x"}},
+		{"参考 $HOME：详见[指南](overview)（$x$）。", []string{"x"}},
+		{"设置 $HOME，见[指南](guide.md) ($x$)。", []string{"x"}},
+		{"设置 $HOME: 见[指南](guide.md) ($x$)。", []string{"x"}},
+		{"设置 $HOME: 见[指南](overview) ($x$)。", []string{"x"}},
+		{"设置 $HOME: 见[指南](overview) ($\\alpha$)。", []string{"\\alpha"}},
+		{"设置 $HOME: 见[指南](overview) - ($\\alpha$)。", []string{"\\alpha"}},
+		{"设置 $HOME: 见[指南](overview) -- ($x$)。", []string{"x"}},
+		{"设置 $HOME: 见[指南](overview) non-default ($\\alpha$)。", []string{"\\alpha"}},
+		{"设置 $HOME: 见[指南](overview) 按 ` 键 ($\\alpha$)。", []string{"\\alpha"}},
+		{"设置 $HOME，见[指南](overview) ($x$)。", []string{"x"}},
+		{"设置 $HOME，见[指南](overview)（$x$）。", []string{"x"}},
+		{"设置 $HOME，见[指南](overview)：$\\alpha > 0$。", []string{"\\alpha > 0"}},
+		{"$\\sqrt[3]{8}$\n\n[3]: /notes", []string{"\\sqrt[3]{8}"}},
+		{"$a[i][j](x)$\n\n[j]: /notes", []string{"a[i][j](x)"}},
+		{"$f[x](y)$ and [guide](https://example.org \"Run `setup` from bash$\")", []string{"f[x](y)"}},
+		{"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\")($f[x](y)$)", []string{"f[x](y)"}},
+		{"Pay $5 [guide](https://example.org) + 1$", nil},
+		{"Pay $5 via [guide](guide.md) + 1$", nil},
+		{"Pay $5 via [guide](overview) + 1$.", nil},
+		{"Pay $5 via [guide][ref] + 1$.\n\n[ref]: /overview", nil},
+		{"Set $HOME via [guide](https://example.org) and pay 5$", nil},
+		{"Set $HOME via [guide](guide.md) and pay 5$", nil},
+		{"Set $PATH: see [guide](overview) and pay 5$", nil},
+		{"Use $f[i](x)$per item", nil},
+		{"Use $2 + f[i](x)$per item", nil},
 	} {
 		checkRootMathFormulas(t, tc.src, tc.wantMath)
 	}
@@ -89,6 +189,121 @@ func checkRootMathFormulas(t *testing.T, src string, want []string) {
 	for cut := 0; cut <= len(src); cut++ {
 		checkStream(t, src, cut)
 		checkBlockSplit(t, []byte(src), cut)
+	}
+}
+
+func TestPriceAndShellVarBeforeDollarLinkTitleKeepLinksAndMath(t *testing.T) {
+	for _, src := range []string{
+		"Pay $5 [guide](https://example.org \"Run `setup` from bash$\")",
+		"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\")",
+		"Set $HOME via [guide](https://example.org)",
+	} {
+		checkLinkWithoutMath(t, src, "https://example.org")
+	}
+	for _, src := range []string{
+		"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\")($x$)",
+		"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\") and $x$",
+		"[guide][ref]($x$)\n\n[ref]: https://example.org",
+	} {
+		checkLinkWithTrailingMath(t, src, "https://example.org", "x")
+	}
+	checkRelativeShellLinkCases(t)
+	checkExtensionlessAndRejectedCloserCases(t)
+}
+
+func checkRelativeShellLinkCases(t *testing.T) {
+	t.Helper()
+	for _, src := range []string{
+		"Set $PATH: see [guide](guide.md)",
+		"Set $HOME/bin: see [guide](guide.md)",
+		"Set $HOME via [guide](guide.md)",
+		"设置 $HOME，见[指南](guide.md)。",
+		"设置 $HOME：见[指南](guide.md)。",
+		"设置 $HOME: 见[指南](guide.md)。",
+	} {
+		checkLinkWithoutMath(t, src, "guide.md")
+	}
+	for _, src := range []string{
+		"Set $PATH: see [guide](guide.md) ($x$).",
+		"Set $PATH: see [guide](guide.md)($x$).",
+		"Set $HOME/bin: see [guide](guide.md) ($x$).",
+		"Set $HOME/bin: see [guide](guide.md)($x$).",
+		"Pay $5: see [guide](guide.md)($x$).",
+		"设置 $HOME，见[指南](guide.md) ($x$)。",
+		"设置 $HOME: 见[指南](guide.md) ($x$)。",
+	} {
+		checkLinkWithTrailingMath(t, src, "guide.md", "x")
+	}
+}
+
+func checkExtensionlessAndRejectedCloserCases(t *testing.T) {
+	t.Helper()
+	for _, src := range []string{
+		"Check $HOME! [guide](overview)",
+		"Check $HOME! See [guide](overview)",
+		"Set $PATH: see /usr/bin [guide](overview).",
+		"Set $PATH: /usr/bin [guide](overview).",
+		"Set $PATH: see ./bin [guide](overview).",
+		"Set $PATH: see /etc [guide](overview).",
+		"Set $PATH: see docs/setup [guide](overview).",
+		"Set $PATH to db/dl/ [guide](overview).",
+		"参考 $HOME: 详见[指南](overview)。",
+		"设置 $HOME: 见[指南](overview)。",
+		"参考 $HOME：详见[指南](overview)。",
+		"设置 $HOME，见[指南](overview)。",
+		"Pay $5 via [guide](overview) + 1$.",
+	} {
+		checkLinkWithoutMath(t, src, "overview")
+	}
+	checkLinkWithoutMath(t, "Pay $5 via [guide][ref] + 1$.\n\n[ref]: /overview", "/overview")
+	checkLinkWithoutMath(t, "参考 $HOME: 详见[指南](guide.md)。", "guide.md")
+	checkLinkWithTrailingMath(t, "Set $HOME: [guide](overview) ($x$).", "overview", "x")
+	for _, tc := range []struct{ src, tex string }{
+		{"Set $HOME via [guide](overview) ($\\alpha$).", `\alpha`},
+		{"Set $HOME via [guide](overview)($x$).", "x"},
+		{"Check $HOME! See [guide](overview) ($\\alpha$).", `\alpha`},
+		{"Set $PATH: see /etc [guide](overview) ($x$).", "x"},
+		{"Set $PATH: see docs/setup [guide](overview) ($x$).", "x"},
+		{"设置 $HOME，见[指南](overview) ($x$)。", "x"},
+		{"设置 $HOME: 见[指南](overview) - ($\\alpha$)。", `\alpha`},
+	} {
+		checkLinkWithTrailingMath(t, tc.src, "overview", tc.tex)
+	}
+	for _, src := range []string{
+		"Use $f[i](x)$per item",
+		"Use $φ[i](u.val)$per item",
+		"Use $矩阵[i](u.val)$per item",
+		"Use $AB 甲[i](u.val)$per item",
+		"Use $AB, 甲[i](x)$per item",
+		"Use $PATH: 甲[i](u.val)$per item",
+		"Use $PATH: 甲[idx](val)$per item",
+		"Use $AB: 甲[idx](val)^2$per item",
+		"Use $2 + f[i](x)$per item",
+	} {
+		if strings.Contains(marksani.Preview([]byte(src)), "math-inline") || strings.Contains(marksani.Render([]byte(src)), "math-inline") {
+			t.Fatalf("rejected closer reopened inline math for %q: preview=%q render=%q", src, marksani.Preview([]byte(src)), marksani.Render([]byte(src)))
+		}
+	}
+}
+
+func checkLinkWithoutMath(t *testing.T, src, href string) {
+	t.Helper()
+	for _, got := range []string{marksani.Render([]byte(src)), marksani.Preview([]byte(src))} {
+		if !strings.Contains(got, `<a href="`+href+`"`) || strings.Contains(got, `math-inline`) {
+			t.Fatalf("unexpected output for %q: %q", src, got)
+		}
+	}
+	if len(marksani.PreviewBlocks([]byte(src))[0].Runs) < 2 {
+		t.Fatalf("PreviewBlocks(%q) lost link boundary: %+v", src, marksani.PreviewBlocks([]byte(src)))
+	}
+}
+
+func checkLinkWithTrailingMath(t *testing.T, src, href, tex string) {
+	t.Helper()
+	for _, got := range []string{marksani.Render([]byte(src)), marksani.Preview([]byte(src))} {
+		if !strings.Contains(got, `<a href="`+href+`"`) || !strings.Contains(got, `<span class="math-inline">`+tex+`</span>`) {
+			t.Fatalf("missing link or inline math for %q: %q", src, got)
+		}
 	}
 }
 
@@ -122,16 +337,23 @@ func TestDisplayMathRejectsOuterCloserAndKeepsEmptyBytes(t *testing.T) {
 		"$$\n$$\n",
 		"$$\n   \n$$\n",
 		"> $$\n> $$\n",
+		"hello\n$$",
+		"- item\n  \\[",
+		"- hello\n  $$\n  $$",
 	} {
-		if strings.Contains(marksani.Render([]byte(src)), "math-display") {
+		if strings.Contains(marksani.Render([]byte(src)), "math-display") || strings.Contains(marksani.Preview([]byte(src)), "math-display") {
 			t.Fatalf("unexpected display math for %q", src)
 		}
 		checkDocumentRanges(t, src, marksani.Blocks([]byte(src)))
+		checkDocumentRanges(t, src, marksani.PreviewBlocks([]byte(src)))
 		checkFragmentDelivery(t, src)
 	}
 	empty := marksani.Blocks([]byte("$$\n$$\n"))
 	if len(empty) != 1 || empty[0].Span != (marksani.Span{End: 6}) || projectedText(empty[0]) != "$$\n$$" {
 		t.Fatalf("empty closed display math lost closing line: %+v", empty)
+	}
+	if got := marksani.Preview([]byte("hello\n$$")); got != "<p>hello\n$$</p>\n" {
+		t.Fatalf("empty trailing $$ split paragraph in Preview: %q", got)
 	}
 }
 
@@ -268,6 +490,15 @@ func TestPendingLinkEscapesContainersAndSwallowRecovery(t *testing.T) {
 		{"> [hello](https://example.org\n> \"title", "<blockquote>\n<p><a>hello</a></p>\n</blockquote>\n"},
 		{"[cost $x](https://example.org", "<p><a>cost $x</a></p>\n"},
 		{"![cost $x](https://example.org", "<p><span class=\"pending-image\">cost $x</span></p>\n"},
+		{"[cost $x](https://example.org)", "<p><a href=\"https://example.org\">cost $x</a></p>\n"},
+		{"[use `code](https://example.org", "<p><a>use `code</a></p>\n"},
+		{"[use `code](https://example.org)", "<p><a href=\"https://example.org\">use `code</a></p>\n"},
+		{"[use `code](foo(bar \"t\")", "<p><a href=\"foo(bar\" title=\"t\">use `code</a></p>\n"},
+		{"![use `code](https://example.org", "<p><span class=\"pending-image\">use `code</span></p>\n"},
+		{"![use `code](https://example.org)", "<p><img src=\"https://example.org\" alt=\"use `code\"></p>\n"},
+		{"[a <b](https://example.org", "<p><a>a &lt;b</a></p>\n"},
+		{"![a <b](https://example.org", "<p><span class=\"pending-image\">a &lt;b</span></p>\n"},
+		{"[a <span](https://example.org)", "<p><a href=\"https://example.org\">a &lt;span</a></p>\n"},
 		{`[a \(b](https://example.org/\)c`, "<p>[a <span class=\"math-inline\">b](https://example.org/</span>c</p>\n"},
 		{`[a <span title="](https://example.org">`, "<p>[a <!-- raw HTML omitted --></p>\n"},
 		{`![a <span title="](https://example.org">`, "<p>![a <!-- raw HTML omitted --></p>\n"},
@@ -281,7 +512,50 @@ func TestPendingLinkEscapesContainersAndSwallowRecovery(t *testing.T) {
 	}
 }
 
-func TestTablePreviewHTMLEscapedCodePipesAndBudgetGuard(t *testing.T) {
+func TestIncompleteHTMLGrammarAndSetextTaskGuard(t *testing.T) {
+	for _, tc := range []struct {
+		src, wantPreview string
+	}{
+		{"x <y + z", "<p>x &lt;y + z</p>\n"},
+		{"if x<y+1", "<p>if x&lt;y+1</p>\n"},
+		{"if (x)<y+1", "<p>if (x)&lt;y+1</p>\n"},
+		{"if a<b && c>d", "<p>if a&lt;b &amp;&amp; c&gt;d</p>\n"},
+		{"fn(a<b)", "<p>fn(a&lt;b)</p>\n"},
+		{"a<b, c", "<p>a&lt;b, c</p>\n"},
+		{"visit <x:foo", "<p>visit &lt;x:foo</p>\n"},
+		{"visit <x", "<p>visit </p>\n"},
+		{"visit <foo_bar:baz", "<p>visit &lt;foo_bar:baz</p>\n"},
+		{"mail <user@-bad", "<p>mail &lt;user@-bad</p>\n"},
+		{"item <span class=\"box", "<p>item </p>\n"},
+		{"item <input disabled type=\"checkbox", "<p>item </p>\n"},
+		{"item </span", "<p>item </p>\n"},
+		{"item <!-- comment", "<p>item </p>\n"},
+		{"item <![CDATA[raw", "<p>item </p>\n"},
+		{"item <!DOCTYPE html", "<p>item </p>\n"},
+		{"visit <git+ssh", "<p>visit </p>\n"},
+		{"visit <https://example.org/pa", "<p>visit </p>\n"},
+		{"mail <first.last", "<p>mail </p>\n"},
+		{"mail <user@example.org", "<p>mail </p>\n"},
+	} {
+		if got := marksani.Preview([]byte(tc.src)); got != tc.wantPreview {
+			t.Fatalf("Preview(%q) = %q, want %q", tc.src, got, tc.wantPreview)
+		}
+		checkFragmentDelivery(t, tc.src)
+	}
+
+	const setextInItem = "- [x] Title\n  ---\n"
+	const wantSetextHTML = "<ul>\n<li>\n<h2>[x] Title</h2>\n</li>\n</ul>\n"
+	if got := marksani.Render([]byte(setextInItem)); got != wantSetextHTML {
+		t.Fatalf("Render(%q) = %q, want %q", setextInItem, got, wantSetextHTML)
+	}
+	list := marksani.Blocks([]byte(setextInItem))
+	if list[0].Children[0].Task != "" || projectedText(list[0].Children[0].Children[0]) != "[x] Title" {
+		t.Fatalf("setext heading list item should not consume task checkbox: %+v", list)
+	}
+	checkFragmentDelivery(t, setextInItem)
+}
+
+func TestTablePreviewHTMLEscapedCodePipes(t *testing.T) {
 	const partial = "| A | B |\n| `c\\|d` | y"
 	const wantPartial = "<table>\n<thead>\n<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><code>c|d</code></td>\n<td>y</td>\n</tr>\n</tbody>\n</table>\n"
 	if got := marksani.Preview([]byte(partial)); got != wantPartial {
@@ -294,11 +568,86 @@ func TestTablePreviewHTMLEscapedCodePipesAndBudgetGuard(t *testing.T) {
 	}
 	checkFragmentDelivery(t, mixed)
 
-	oversized := "|a\\\\|b" + strings.Repeat("|a", 127) + "|\n" +
-		strings.Repeat("|-", 128) + "|\n" +
-		strings.Repeat("x\n", 130)
-	blocks := marksani.Blocks([]byte(oversized))
-	if len(blocks) != 1 || blocks[0].Kind != marksani.Literal {
-		t.Fatalf("even-backslash header bypassed maxTableCells: %+v", blocks)
+	const evenSlashes = "| A\\\\| B |\n| --- | --- |\n| c\\\\| d |\n"
+	const wantEven = "<table>\n<thead>\n<tr>\n<th>A\\</th>\n<th>B</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>c\\</td>\n<td>d</td>\n</tr>\n</tbody>\n</table>\n"
+	if got := marksani.Render([]byte(evenSlashes)); got != wantEven {
+		t.Fatalf("Render(%q) =\n%s\nwant:\n%s", evenSlashes, got, wantEven)
+	}
+	checkFragmentDelivery(t, evenSlashes)
+}
+
+func TestTableHeaderMismatchAndEvenBackslashBudget(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{"| `a|b` |\n| --- | --- |\n", "<p>| <code>a|b</code> |\n| --- | --- |</p>\n"},
+		{"| `a|b|c` |\n| --- | --- |\n", "<p>| <code>a|b|c</code> |\n| --- | --- |</p>\n"},
+		{"| A\\\\| B | C |\n| --- | --- |\n", "<p>| A\\| B | C |\n| --- | --- |</p>\n"},
+		{"| [A](foo(bar \"`\") a|b` | tail |\n| --- | --- |\n", "<p>| <a href=\"foo(bar\" title=\"`\">A</a> a|b` | tail |\n| --- | --- |</p>\n"},
+	} {
+		if got := marksani.Render([]byte(tc.src)); got != tc.want {
+			t.Fatalf("Render(%q) = %q, want %q", tc.src, got, tc.want)
+		}
+		checkFragmentDelivery(t, tc.src)
+	}
+
+	oversized := "|a\\\\|b" + strings.Repeat("|a", 126) + "|\n" + strings.Repeat("|-", 128) + "|\n" + strings.Repeat("x\n", 130)
+	if blocks := marksani.Blocks([]byte(oversized)); len(blocks) != 1 || blocks[0].Kind != marksani.Literal {
+		t.Fatalf("oversized 128-column table bypassed maxTableCells: %+v", blocks)
+	}
+	overwide := "|a\\\\|b" + strings.Repeat("|a", 127) + "|\n" + strings.Repeat("|-", 128) + "|\n" + strings.Repeat("x\n", 130)
+	if blocks := marksani.Blocks([]byte(overwide)); len(blocks) != 1 || blocks[0].Kind != marksani.Paragraph {
+		t.Fatalf("129-cell header above 128-column delimiter should stay paragraph: %+v", blocks)
+	}
+}
+
+func TestTableLinkTitleAndHTMLBackticks(t *testing.T) {
+	for _, src := range []string{
+		"| [A](https://example.org \"`\") | [B](https://example.org \"`\") |\n| --- | --- |\n",
+		"| [`a|b`](https://example.org \"`\") | [B](https://example.org '`') |\n| --- | --- |\n",
+		"| <span title=\"`\">A</span> | <span title=\"`\">B</span> |\n| --- | --- |\n",
+		"| <a`b@example.org> | <c`d@example.org> |\n| --- | --- |\n",
+		"| <1`a@example.org> | <2`b@example.org> |\n| --- | --- |\n",
+		"| <!`a@example.org> | <?`b@example.org> |\n| --- | --- |\n",
+		"| <1`a> a|b` | tail |\n| --- | --- |\n",
+		"| <x:`> a|b` | tail |\n| --- | --- |\n",
+		"| [A](foo(bar \"`\") | [B](https://example.org \"`\") |\n| --- | --- |\n",
+		"| [A][`r] | [B][`s] |\n| --- | --- |\n\n[`r]: /a\n[`s]: /b\n",
+	} {
+		blocks := projectedBlocks(t, src, marksani.Table)
+		if len(blocks[0].Children[0].Children) != 2 {
+			t.Fatalf("Blocks(%q) header cells = %d, want 2", src, len(blocks[0].Children[0].Children))
+		}
+		html := marksani.Render([]byte(src))
+		if !strings.HasPrefix(html, "<table>") || strings.Count(html, "<th>") != 2 {
+			t.Fatalf("Render(%q) = %q, want 2-column table", src, html)
+		}
+		checkFragmentDelivery(t, src)
+	}
+}
+
+func TestTableAutolinkDisablesEnclosingLink(t *testing.T) {
+	src := "| [<https://example.org>](/u \"`\") a|b` | tail |\n| --- | --- |\n"
+	html := marksani.Render([]byte(src))
+	if !strings.HasPrefix(html, "<table>") || strings.Count(html, "<th>") != 2 {
+		t.Fatalf("Render(%q) = %q, want 2-column table", src, html)
+	}
+}
+
+func TestTableUnclosedHTMLTerminatorsStayLinear(t *testing.T) {
+	for _, cell := range []string{
+		strings.Repeat("<?", 3000) + "> `a|b`",
+		strings.Repeat("<!--", 3000) + "> `a|b`",
+		strings.Repeat("<![CDATA[", 3000) + "> `a|b`",
+		strings.Repeat(`[a](x`, 3000) + "> `a|b`",
+		strings.Repeat("<!D", 3000) + " `a|b`",
+		strings.Repeat(`<a x="<a z='" y="' u='" v="'"`, 1000) + " !> `a|b`",
+	} {
+		src := "| " + cell + " | tail |\n| --- | --- |\n"
+		blocks := projectedBlocks(t, src, marksani.Table)
+		if len(blocks[0].Children[0].Children) != 2 {
+			t.Fatalf("header cells = %d, want 2", len(blocks[0].Children[0].Children))
+		}
+		if !strings.HasPrefix(marksani.Preview([]byte(src)), "<table>") {
+			t.Fatalf("Preview lost table")
+		}
 	}
 }
