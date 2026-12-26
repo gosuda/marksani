@@ -732,19 +732,35 @@ func inFollowingSpan(spans [][2]int, base, pos int) bool {
 	return false
 }
 
-func (s inlineMathScan) crossedProseLink(base, stop int) bool {
-	proseHead := hasProseDollarPrefix(s.content[1:])
+func rangeInside(r [2]int, base, stop int) bool {
+	return r[0] > base && r[1] <= stop
+}
+
+func (s inlineMathScan) crossesFullLink(base, stop int, proseHead bool) bool {
 	for _, r := range s.ranges.links {
-		if r[0] > base && r[1] <= stop && proseHead {
-			return true
-		}
-	}
-	for _, r := range s.ranges.linkTails {
-		if r[0] > base && r[1] <= stop && isProseLinkTail(s.src[r[0]:r[1]]) {
+		if rangeInside(r, base, stop) && proseHead && !s.functionApplicationLink(r[0]) {
 			return true
 		}
 	}
 	return false
+}
+
+func (s inlineMathScan) crossesLinkTail(base, stop int) bool {
+	for _, r := range s.ranges.linkTails {
+		if rangeInside(r, base, stop) && isProseLinkTail(s.src[r[0]:r[1]]) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s inlineMathScan) crossedProseLink(base, stop int) bool {
+	proseHead := hasProseDollarPrefix(s.content[1:])
+	return s.crossesFullLink(base, stop, proseHead) || s.crossesLinkTail(base, stop)
+}
+
+func (s inlineMathScan) functionApplicationLink(start int) bool {
+	return start > 0 && (isTagNameByte(s.src[start-1]) || s.src[start-1] == '_')
 }
 
 func (s inlineMathScan) hasProseLinkAfter(base int) bool {
