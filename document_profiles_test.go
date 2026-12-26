@@ -1,15 +1,19 @@
 package marksani_test
 
 import (
+	"bytes"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gosuda/marksani"
 	"github.com/gosuda/marksani/internal/corpus"
@@ -263,9 +267,9 @@ func (m *meaning) blocks(blocks []marksani.Block, tight bool) {
 	}
 }
 
-// The reference includes a final LF for unfinished code. Runs preserve EOF.
+// HTML code blocks terminate with LF; Runs preserve exact EOF byte spans.
 func needsFinalLF(b marksani.Block) bool {
-	return b.Fence == marksani.OpenFence && len(b.Runs) > 0 && !strings.HasSuffix(b.Runs[len(b.Runs)-1].Text, "\n")
+	return b.Kind == marksani.CodeBlock && len(b.Runs) > 0 && !strings.HasSuffix(b.Runs[len(b.Runs)-1].Text, "\n")
 }
 
 func eventKind(b marksani.Block) (string, string) {
@@ -310,45 +314,59 @@ type htmlFrame struct {
 	style     marksani.Style
 	pending   bool
 	codeFence bool
+	hasText   bool
 }
 
 type htmlWalker struct {
-	stack []htmlFrame
-	out   meaning
+	stack      []htmlFrame
+	out        meaning
+	afterBreak bool
+	afterTask  bool
 }
 
 func checkHTMLMeaning(t *testing.T, md, rawHTML string, want meaning) {
 	t.Helper()
-	dec := xml.NewDecoder(strings.NewReader("<root>" + rawHTML + "</root>"))
-	dec.Strict = false
-	dec.AutoClose = xml.HTMLAutoClose
-	dec.Entity = xml.HTMLEntity
+	toks := tokenizeHTMLFragment(t, md, rawHTML)
 	var w htmlWalker
-	for {
-		tok, err := dec.Token()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			t.Fatalf("HTML XML parse error for %q (%q): %v", md, rawHTML, err)
-		}
-		w.token(t, tok, rawHTML)
+	for i, tok := range toks {
+		w.stepToken(t, toks, i, tok, rawHTML)
 	}
 	if !slices.Equal(w.out, want) {
 		t.Errorf("HTML meaning for %q\nhtml %q\n got %#v\nwant %#v", md, rawHTML, w.out, want)
 	}
 }
 
-func (w *htmlWalker) token(t *testing.T, tok xml.Token, rawHTML string) {
+func tokenizeHTMLFragment(t *testing.T, md, rawHTML string) []xml.Token {
+	t.Helper()
+	dec := xml.NewDecoder(strings.NewReader("<root>" + rawHTML + "</root>"))
+	dec.Strict = false
+	dec.AutoClose = xml.HTMLAutoClose
+	dec.Entity = xml.HTMLEntity
+	var toks []xml.Token
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return toks
+		}
+		if err != nil {
+			t.Fatalf("HTML XML parse error for %q (%q): %v", md, rawHTML, err)
+		}
+		toks = append(toks, xml.CopyToken(tok))
+	}
+}
+
+func (w *htmlWalker) stepToken(t *testing.T, toks []xml.Token, idx int, tok xml.Token, rawHTML string) {
 	t.Helper()
 	switch v := tok.(type) {
 	case xml.StartElement:
+		w.afterBreak = false
+		w.afterTask = false
 		attrs := parseHTMLAttrs(t, v.Attr, rawHTML)
 		w.pushElement(v.Name.Local, attrs)
 	case xml.EndElement:
 		w.popElement()
 	case xml.CharData:
-		w.charData(string(v))
+		w.charData(toks, idx, string(v))
 	}
 }
 
@@ -399,6 +417,13 @@ var htmlContainerKinds = map[string]string{
 
 var htmlInlineStyles = map[string]marksani.Style{
 	"strong": marksani.Strong, "em": marksani.Emphasis, "del": marksani.Strike,
+}
+
+var htmlBlockBoundaryTags = map[string]bool{
+	"p": true, "blockquote": true, "ul": true, "ol": true, "li": true,
+	"table": true, "thead": true, "tbody": true, "tr": true, "pre": true,
+	"hr": true, "div": true,
+	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
 }
 
 func (w *htmlWalker) activeStyle() (marksani.Style, bool) {
@@ -479,14 +504,29 @@ func (w *htmlWalker) pushVoidOrLinkElement(tag string, a htmlAttrs) {
 		w.out.emit("end", "", 0, false)
 	case "br":
 		w.out.emit("break", "\n", st, pend)
+		w.afterBreak = true
 	case "img":
 		w.out.emit("image", a.alt, st, pend)
 	case "input":
-		if a.task {
-			w.out.emit("task", strconv.FormatBool(a.checked), 0, false)
-		}
+		w.emitTaskInput(a)
 	}
 	w.stack = append(w.stack, htmlFrame{tag: tag})
+}
+
+func (w *htmlWalker) emitTaskInput(a htmlAttrs) {
+	if !a.task {
+		return
+	}
+	ev := event{kind: "task", text: strconv.FormatBool(a.checked)}
+	n := len(w.out)
+	if n >= 2 && w.out[n-1].kind == "paragraph" && w.out[n-2].kind == "item" {
+		para := w.out[n-1]
+		w.out[n-1] = ev
+		w.out = append(w.out, para)
+	} else {
+		w.out.emit(ev.kind, ev.text, 0, false)
+	}
+	w.afterTask = true
 }
 
 func (w *htmlWalker) popElement() {
@@ -495,6 +535,10 @@ func (w *htmlWalker) popElement() {
 		return
 	}
 	top := w.stack[n-1]
+	if top.leafKind == "pending_image" && !top.hasText {
+		st, pend := w.activeStyle()
+		w.out.emit("pending_image", "", st, pend)
+	}
 	w.stack = w.stack[:n-1]
 	if top.emitsEnd {
 		w.out.emit("end", "", 0, false)
@@ -506,31 +550,66 @@ var whitespaceOnlyTags = map[string]bool{
 	"table": true, "thead": true, "tbody": true, "tr": true,
 }
 
-func (w *htmlWalker) charData(s string) {
+func (w *htmlWalker) charData(toks []xml.Token, idx int, s string) {
+	s = w.trimMarkerSeparators(s)
 	if len(w.stack) == 0 || s == "" {
 		return
 	}
-	top := w.stack[len(w.stack)-1]
+	top := &w.stack[len(w.stack)-1]
 	if whitespaceOnlyTags[top.tag] && strings.TrimSpace(s) == "" {
 		return
 	}
 	if top.tag == "li" {
-		s = cleanListItemText(s, w.out)
+		s = trimListItemBlockNewlines(toks, idx, s)
 		if s == "" {
 			return
 		}
 	}
-	w.emitCharData(top, s)
+	top.hasText = true
+	w.emitCharData(*top, s)
 }
 
-func cleanListItemText(s string, out meaning) string {
-	if len(out) > 0 && out[len(out)-1].kind == "task" {
+func (w *htmlWalker) trimMarkerSeparators(s string) string {
+	if w.afterBreak {
+		s = strings.TrimPrefix(s, "\n")
+		w.afterBreak = false
+	}
+	if w.afterTask {
 		s = strings.TrimPrefix(s, " ")
+		w.afterTask = false
 	}
-	if strings.Trim(s, "\n") == "" {
-		return ""
+	return s
+}
+
+func trimListItemBlockNewlines(toks []xml.Token, idx int, s string) string {
+	afterEnd := idx > 0 && isBlockEndToken(toks[idx-1])
+	if afterEnd || idx > 0 && isOpeningLi(toks[idx-1]) {
+		s = strings.TrimPrefix(s, "\n")
 	}
-	return strings.TrimSuffix(strings.TrimPrefix(s, "\n"), "\n")
+	if idx+1 < len(toks) && (isListItemBlockBoundary(toks[idx+1]) || afterEnd && isClosingLi(toks[idx+1])) {
+		s = strings.TrimSuffix(s, "\n")
+	}
+	return s
+}
+
+func isOpeningLi(tok xml.Token) bool {
+	se, ok := tok.(xml.StartElement)
+	return ok && se.Name.Local == "li"
+}
+
+func isClosingLi(tok xml.Token) bool {
+	ee, ok := tok.(xml.EndElement)
+	return ok && ee.Name.Local == "li"
+}
+
+func isBlockEndToken(tok xml.Token) bool {
+	ee, ok := tok.(xml.EndElement)
+	return ok && htmlBlockBoundaryTags[ee.Name.Local]
+}
+
+func isListItemBlockBoundary(tok xml.Token) bool {
+	nx, ok := tok.(xml.StartElement)
+	return ok && htmlBlockBoundaryTags[nx.Name.Local]
 }
 
 func (w *htmlWalker) emitCharData(top htmlFrame, s string) {
@@ -564,4 +643,62 @@ func TestMeaningRejectsWrongHeadingAndLabel(t *testing.T) {
 			t.Errorf("comparing %s %q to the same rendered heading, want match = %v", tc.kind, tc.label, tc.matches)
 		}
 	}
+}
+
+func TestDifferentialHTMLBlocksParity(t *testing.T) {
+	tokens := []string{
+		"a", "b", "雪", "한", " ", "  ", "\t", "\n", "\r\n", "\r",
+		"*", "**", "***", "_", "__", "~", "~~", "`", "``", "```", "~~~",
+		"[", "]", "![", "](", "](https://x.org", "](https://x.org)", "](<https://x.org>",
+		" \"title", ")", "<", ">", "a<b", "x < y",
+		"$", "$$", "$x", "$x$", "$2+3$", "$5", "$x$3", `\(`, `\)`, `\[`, `\]`,
+		`\begin{equation}`, `\end{equation}`, `\begin{align}`, `\end{align}`,
+		"```math\n", "```latex\n", "```go\n",
+		"|", `\|`, `\\|`, "| A | B |\n", "| :-- | --: |\n", "| `p|q` | `c\\|d` |\n",
+		"- ", "- [ ] ", "- [x] ", "1. ", "> ", "-", "--", "---",
+		`&amp;`, `\*`, `\\`, "\x00", "\xff",
+	}
+	rng := rand.NewChaCha8([32]byte{4, 2, 1})
+	for range 2500 {
+		var b bytes.Buffer
+		for range 1 + int(rng.Uint64()%12) {
+			b.WriteString(tokens[rng.Uint64()%uint64(len(tokens))])
+		}
+		checkDifferentialSample(t, b.Bytes())
+	}
+}
+
+func checkDifferentialSample(t *testing.T, src []byte) {
+	t.Helper()
+	checkSinglePassParity(t, src, marksani.Render(src), marksani.Blocks(src))
+	checkSinglePassParity(t, src, marksani.Preview(src), marksani.PreviewBlocks(src))
+}
+
+func checkSinglePassParity(t *testing.T, src []byte, rawHTML string, blks []marksani.Block) {
+	t.Helper()
+	checkBlockRanges(t, blks, marksani.Span{End: len(src)})
+	if hasAnyLiteralBlock(blks) || strings.Contains(rawHTML, "<!-- raw HTML omitted -->") {
+		return
+	}
+	var want meaning
+	want.blocks(blks, false)
+	checkHTMLMeaning(t, string(src), normalizeHTMLControls(rawHTML), want)
+}
+
+func hasAnyLiteralBlock(list []marksani.Block) bool {
+	for _, blk := range list {
+		if blk.Kind == marksani.Literal || hasAnyLiteralBlock(blk.Children) {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeHTMLControls(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\t' && r != '\n' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
+			return utf8.RuneError
+		}
+		return r
+	}, s)
 }

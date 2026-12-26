@@ -13,7 +13,6 @@ import (
 	extast "github.com/yuin/goldmark/v2/extension/ast"
 	"github.com/yuin/goldmark/v2/parser"
 	gmhtml "github.com/yuin/goldmark/v2/renderer/html"
-	"github.com/yuin/goldmark/v2/text"
 	"github.com/yuin/goldmark/v2/util"
 )
 
@@ -21,14 +20,16 @@ const (
 	maxDepth          = 128
 	maxTableCells     = 16 << 10
 	maxReferenceBytes = 256 << 10
+	tableSpace        = " \t\r\n"
 )
 
 var (
 	errFragmentLimit = errors.New("marksani: fragment expansion limit")
 	fragmentParser   = parser.New(
-		parser.WithExtensions(inline.NewParser(), extension.NewTableParser(), extension.NewTaskListItemParser()),
+		parser.WithExtensions(inline.NewParser()),
 		parser.WithBlockParsers(util.Prioritized[parser.BlockParser](displayMathBlockParser{}, 550)),
 		parser.WithInlineParsers(
+			util.Prioritized[parser.InlineParser](paragraphTaskParser{}, 0),
 			util.Prioritized[parser.InlineParser](tableCodeParser{parser.NewCodeSpanParser()}, 99),
 			util.Prioritized[parser.InlineParser](pendingLinkParser{}, 199),
 			util.Prioritized[parser.InlineParser](incompleteHTMLParser{}, 301),
@@ -36,8 +37,7 @@ var (
 			util.Prioritized[parser.InlineParser](healDelimiterParser{}, 498),
 		),
 		parser.WithParagraphTransformers(
-			util.Prioritized[parser.ParagraphTransformer](tableGuard{}, 150),
-			util.Prioritized[parser.ParagraphTransformer](codePipeTableTransformer{}, 180),
+			util.Prioritized[parser.ParagraphTransformer](codePipeTableTransformer{}, 200),
 		),
 	)
 	fragmentRenderer = gmhtml.New(
@@ -141,18 +141,20 @@ func postProcessFragment(src []byte, doc ast.Node, pc *fragmentContext) {
 
 type fragmentContext struct {
 	parser.Context
-	tableCells     int
-	referenceBytes int
-	heal           bool
-	frontier       int
-	activePending  *pendingOpen
-	pendingTails   map[ast.Node]pendingTail
-	customTables   []*extast.Table
-	delimRuns      map[ast.Node]int
-	pushedDelims   map[ast.Node][]delimRecord
-	missingCloser  map[string]bool
-	codeRanges     map[ast.Node][][2]int
-	invalidDollars map[int]bool
+	tableCells        int
+	referenceBytes    int
+	heal              bool
+	frontier          int
+	activePending     *pendingOpen
+	closedLabelParent ast.Node
+	closedLabelEnd    int
+	pendingTails      map[ast.Node]pendingTail
+	customTables      []*extast.Table
+	delimRuns         map[ast.Node]int
+	pushedDelims      map[ast.Node][]delimRecord
+	missingCloser     map[string]bool
+	inlineRanges      map[ast.Node]inlineRangeScan
+	invalidDollars    map[int]bool
 }
 
 func newFragmentContext(src []byte, heal bool) *fragmentContext {
@@ -185,12 +187,11 @@ func delimiterColumns(line []byte) int {
 	if width, _ := util.IndentWidth(line, 0); width > 3 || bytes.IndexByte(line, '-') < 0 || len(bytes.Trim(line, "-")) == 0 {
 		return 0
 	}
-	const whitespace = " \t\r\n"
-	line = bytes.Trim(line, whitespace)
+	line = bytes.Trim(line, tableSpace)
 	line = bytes.TrimSuffix(bytes.TrimPrefix(line, []byte("|")), []byte("|"))
 	columns := 0
 	for cell := range bytes.SplitSeq(line, []byte("|")) {
-		cell = bytes.Trim(cell, whitespace)
+		cell = bytes.Trim(cell, tableSpace)
 		cell = bytes.TrimSuffix(bytes.TrimPrefix(cell, []byte(":")), []byte(":"))
 		if len(cell) == 0 || len(bytes.Trim(cell, "-")) != 0 {
 			return 0
@@ -198,24 +199,6 @@ func delimiterColumns(line []byte) int {
 		columns++
 	}
 	return columns
-}
-
-type tableGuard struct{}
-
-func (tableGuard) Transform(p *ast.Paragraph, reader text.Reader, context parser.Context) {
-	lines := p.Source()
-	cells := 0
-	for i := 1; i < len(lines); i++ {
-		if columns := delimiterColumns(lines[i].Bytes(reader.Source())); columns > 0 {
-			if headerTooWide(lines[i-1].Bytes(reader.Source()), columns) {
-				return
-			}
-			cells = columns * (len(lines) - i)
-			break
-		}
-	}
-	pc := context.(*fragmentContext)
-	pc.addTableCells(cells)
 }
 
 func (pc *fragmentContext) addTableCells(cells int) {

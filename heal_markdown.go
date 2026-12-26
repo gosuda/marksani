@@ -6,10 +6,12 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/gosuda/marksani/internal/inline"
 	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/extension"
 	extast "github.com/yuin/goldmark/v2/extension/ast"
 	"github.com/yuin/goldmark/v2/parser"
 	"github.com/yuin/goldmark/v2/renderer"
@@ -20,6 +22,7 @@ import (
 const (
 	maxHealedDelimiterRuns = 32
 	tentativeSetextEnd     = "marksani-setext-end"
+	taskStatusAttr         = "task-status"
 )
 
 var (
@@ -28,6 +31,61 @@ var (
 	kindPendingMarker = ast.NewNodeKind("MarksaniPendingMarker")
 	kindHiddenInline  = ast.NewNodeKind("MarksaniHiddenInline")
 )
+
+type paragraphTaskParser struct{}
+
+func (paragraphTaskParser) Trigger() []byte { return []byte{'['} }
+
+func (paragraphTaskParser) Parse(parent ast.Node, block text.Reader, _ parser.Context) ast.Node {
+	li, ok := taskParagraphListItem(parent)
+	if !ok {
+		return nil
+	}
+	line, _ := block.PeekLine()
+	status, end, ok := scanTaskMarker(line)
+	if !ok {
+		return nil
+	}
+	block.Advance(end)
+	li.SetAttribute(taskStatusAttr, text.NewMultiLineValueFromString(string(status), text.IdentityDecoder))
+	return parser.Nil
+}
+
+func taskParagraphListItem(parent ast.Node) (*ast.ListItem, bool) {
+	if parent.Kind() != ast.KindParagraph || parent.HasChildren() {
+		return nil, false
+	}
+	li, ok := parent.Parent().(*ast.ListItem)
+	if !ok || li.FirstChild() != parent || extension.IsTask(li) {
+		return nil, false
+	}
+	return li, true
+}
+
+func scanTaskMarker(line []byte) (extension.TaskStatus, int, bool) {
+	if len(line) < 3 || line[0] != '[' || line[2] != ']' {
+		return "", 0, false
+	}
+	status, ok := taskMarkerStatus(line[1])
+	if !ok {
+		return "", 0, false
+	}
+	end := 3
+	for end < len(line) && util.IsSpace(line[end]) {
+		end++
+	}
+	return status, end, true
+}
+
+func taskMarkerStatus(mark byte) (extension.TaskStatus, bool) {
+	if mark == 'x' || mark == 'X' {
+		return extension.TaskStatusCompleted, true
+	}
+	if util.IsSpace(mark) {
+		return extension.TaskStatusActive, true
+	}
+	return "", false
+}
 
 type pendingLinkNode struct {
 	ast.BaseInline
@@ -164,10 +222,14 @@ func activeHealContext(parent ast.Node, src []byte, pc parser.Context) (*fragmen
 }
 
 func healFrontierCodeSpan(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
-	if _, ok := activeHealContext(parent, block.Source(), pc); !ok {
+	fc, ok := activeHealContext(parent, block.Source(), pc)
+	if !ok {
 		return nil
 	}
 	line, seg := block.PeekLine()
+	if fc.inProtectedLabel(parent, seg.Start) {
+		return nil
+	}
 	n := 0
 	for n < len(line) && line[n] == '`' {
 		n++
@@ -262,6 +324,22 @@ func (pc *fragmentContext) inActivePendingLabel(parent ast.Node, pos int) bool {
 	return open != nil && open.marker.Parent() == parent && pos < open.closePos
 }
 
+func (pc *fragmentContext) protectClosedLabel(parent ast.Node, closePos int) {
+	if pc.closedLabelParent != parent {
+		pc.closedLabelParent = parent
+		pc.closedLabelEnd = closePos
+		return
+	}
+	pc.closedLabelEnd = max(pc.closedLabelEnd, closePos)
+}
+
+func (pc *fragmentContext) inProtectedLabel(parent ast.Node, pos int) bool {
+	if pc.inActivePendingLabel(parent, pos) {
+		return true
+	}
+	return pc.closedLabelParent == parent && pos < pc.closedLabelEnd
+}
+
 func (pc *fragmentContext) blockPendingTail(parent ast.Node, src []byte) pendingTail {
 	lines := nodeSource(parent)
 	if len(lines) <= 1 {
@@ -300,8 +378,11 @@ func openPendingLinkOrImage(parent ast.Node, line []byte, startPos int, block te
 	if isImage {
 		openLen = 2
 	}
-	closeBracket, ok := matchPendingLinkTail(parent, block.Source(), startPos+openLen, isImage, fc)
+	closeBracket, closedLink, ok := inspectFrontierLinkTail(parent, block.Source(), startPos+openLen, isImage, fc)
 	if !ok {
+		if closedLink {
+			fc.protectClosedLabel(parent, closeBracket)
+		}
 		return nil
 	}
 	marker := newPendingMarkerNode()
@@ -317,17 +398,93 @@ func openPendingLinkOrImage(parent ast.Node, line []byte, startPos int, block te
 	return marker
 }
 
-func matchPendingLinkTail(parent ast.Node, src []byte, from int, isImage bool, fc *fragmentContext) (int, bool) {
+func inspectFrontierLinkTail(parent ast.Node, src []byte, from int, isImage bool, fc *fragmentContext) (int, bool, bool) {
 	tail := fc.blockPendingTail(parent, src)
 	relFrom, ok := tail.relPos(from)
 	if !ok {
-		return 0, false
+		return 0, false, false
 	}
 	closeRel, ok := findPendingLabelClose(tail.buf, relFrom, len(tail.buf), isImage)
-	if !ok || !scanPendingDestination(tail.buf, closeRel+1, len(tail.buf)) {
-		return 0, false
+	if !ok {
+		return 0, false, false
 	}
-	return tail.srcPos(closeRel), true
+	closeSrc := tail.srcPos(closeRel)
+	if scanPendingDestination(tail.buf, closeRel+1, len(tail.buf)) {
+		return closeSrc, false, true
+	}
+	if hasClosedLinkTail(tail.buf, relFrom, closeRel, fc) {
+		return closeSrc, true, false
+	}
+	return 0, false, false
+}
+
+func hasClosedLinkTail(buf []byte, labelStart, closeRel int, fc *fragmentContext) bool {
+	after := closeRel + 1
+	if after < len(buf) {
+		if buf[after] == '(' {
+			return hasClosedInlineDest(buf, after+1)
+		}
+		if buf[after] == '[' {
+			return hasClosedRefTail(buf, labelStart, closeRel, after+1, fc)
+		}
+	}
+	return hasDefinedRef(buf[labelStart:closeRel], fc)
+}
+
+func hasDefinedRef(raw []byte, fc *fragmentContext) bool {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return false
+	}
+	_, ok := fc.Context.LinkDefinition(util.ToLinkReference(raw))
+	return ok
+}
+
+func hasClosedRefTail(buf []byte, labelStart, closeRel, from int, fc *fragmentContext) bool {
+	refEnd, ok := findRefLabelClose(buf, from)
+	if !ok {
+		return false
+	}
+	if refEnd == from {
+		return hasDefinedRef(buf[labelStart:closeRel], fc)
+	}
+	return hasDefinedRef(buf[from:refEnd], fc)
+}
+
+func findRefLabelClose(buf []byte, from int) (int, bool) {
+	for i := from; i < len(buf); i++ {
+		if hasEscapedPunct(buf, i, len(buf)) {
+			i++
+			continue
+		}
+		if buf[i] == '[' {
+			return 0, false
+		}
+		if buf[i] == ']' {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func hasClosedInlineDest(buf []byte, from int) bool {
+	_, ok := closedInlineDestEnd(buf, from, len(buf))
+	return ok
+}
+
+func stepClosedDestTarget(buf []byte, pos, limit int) (int, bool, bool) {
+	if buf[pos] == '<' {
+		next, bad := scanAngleDestination(buf, pos+1, limit)
+		if bad || next > limit || next <= pos+1 || buf[next-1] != '>' {
+			return 0, false, false
+		}
+		return next, false, true
+	}
+	next, closed := scanBareDestination(buf, pos, limit)
+	if closed {
+		ok := next > pos && buf[next-1] == ')'
+		return next, ok, ok
+	}
+	return next, false, true
 }
 
 func finishPendingLinkOrImage(parent ast.Node, block text.Reader, pos int, fc *fragmentContext) ast.Node {
@@ -462,7 +619,8 @@ type bareStep struct {
 func scanBareDestination(src []byte, pos, frontier int) (int, bool) {
 	parens := 0
 	for pos < frontier {
-		if src[pos] <= ' ' {
+		// Match goldmark/v2 parser.parseLinkDestination, which ends bare targets on space regardless of open parens.
+		if util.IsSpace(src[pos]) {
 			return pos, false
 		}
 		step := stepBareByte(src, pos, frontier, parens)
@@ -546,8 +704,11 @@ func (incompleteHTMLParser) Parse(parent ast.Node, block text.Reader, pc parser.
 		return nil
 	}
 	line, seg := block.PeekLine()
+	if fc.inProtectedLabel(parent, seg.Start) {
+		return nil
+	}
 	rest := bytes.TrimRight(line, "\r\n")
-	if len(rest) < 2 || !isHTMLTagLead(rest[1]) || bytes.IndexByte(rest, '>') >= 0 {
+	if !isPlausibleIncompleteHTML(rest, block.PrecedingCharacter()) {
 		return nil
 	}
 	if len(bytes.TrimRight(block.Source()[:seg.Start+len(rest)], " \t\n")) != fc.frontier {
@@ -557,8 +718,235 @@ func (incompleteHTMLParser) Parse(parent ast.Node, block text.Reader, pc parser.
 	return newHiddenInlineNode()
 }
 
-func isHTMLTagLead(b byte) bool {
-	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '/' || b == '!' || b == '?'
+func isPlausibleIncompleteHTML(raw []byte, before rune) bool {
+	if len(raw) < 2 || bytes.IndexByte(raw, '>') >= 0 {
+		return false
+	}
+	switch raw[1] {
+	case '?':
+		return true
+	case '!':
+		return isPlausibleBangHTML(raw[2:])
+	case '/':
+		return isPlausibleCloseTag(raw[2:])
+	default:
+		return isASCIIAlpha(raw[1]) && (isPlausibleOpenTag(raw[1:]) || isPlausibleAutolink(raw[1:], before))
+	}
+}
+
+func isPlausibleBangHTML(rest []byte) bool {
+	if len(rest) == 0 {
+		return true
+	}
+	switch rest[0] {
+	case '-':
+		return len(rest) == 1 || rest[1] == '-'
+	case '[':
+		const cdata = "[CDATA["
+		return bytes.HasPrefix([]byte(cdata), rest) || bytes.HasPrefix(rest, []byte(cdata))
+	default:
+		return isPlausibleDecl(rest)
+	}
+}
+
+func isPlausibleDecl(rest []byte) bool {
+	if !isASCIIAlpha(rest[0]) {
+		return false
+	}
+	i := 1
+	for i < len(rest) && isASCIIAlpha(rest[i]) {
+		i++
+	}
+	return i == len(rest) || isHTMLSpace(rest[i])
+}
+
+func isPlausibleCloseTag(rest []byte) bool {
+	if len(rest) == 0 {
+		return true
+	}
+	if !isASCIIAlpha(rest[0]) {
+		return false
+	}
+	i := 1
+	for i < len(rest) && isTagNameByte(rest[i]) {
+		i++
+	}
+	return skipHTMLSpaces(rest, i) == len(rest)
+}
+
+func isPlausibleOpenTag(rest []byte) bool {
+	i := 1
+	for i < len(rest) && isTagNameByte(rest[i]) {
+		i++
+	}
+	for i < len(rest) {
+		next, done, ok := stepOpenTagAttr(rest, i)
+		if !ok || done {
+			return ok
+		}
+		i = next
+	}
+	return true
+}
+
+func stepOpenTagAttr(rest []byte, pos int) (int, bool, bool) {
+	if rest[pos] == '/' {
+		return 0, true, pos+1 == len(rest)
+	}
+	if !isHTMLSpace(rest[pos]) {
+		return 0, false, false
+	}
+	i := skipHTMLSpaces(rest, pos)
+	if i == len(rest) || rest[i] == '/' {
+		return 0, true, i == len(rest) || i+1 == len(rest)
+	}
+	return consumeAttrNameAndValue(rest, i)
+}
+
+func consumeAttrNameAndValue(rest []byte, pos int) (int, bool, bool) {
+	if !isAttrNameStart(rest[pos]) {
+		return 0, false, false
+	}
+	i := pos + 1
+	for i < len(rest) && isAttrNameByte(rest[i]) {
+		i++
+	}
+	return stepOpenTagAttrValue(rest, i)
+}
+
+func stepOpenTagAttrValue(rest []byte, afterName int) (int, bool, bool) {
+	if afterName == len(rest) {
+		return 0, true, true
+	}
+	eq := skipHTMLSpaces(rest, afterName)
+	if eq == len(rest) {
+		return 0, true, true
+	}
+	if rest[eq] != '=' {
+		return afterName, false, true
+	}
+	val := skipHTMLSpaces(rest, eq+1)
+	if val == len(rest) {
+		return 0, true, true
+	}
+	return consumeOpenTagValue(rest, val)
+}
+
+func consumeOpenTagValue(rest []byte, pos int) (int, bool, bool) {
+	if rest[pos] == '"' || rest[pos] == '\'' {
+		end := bytes.IndexByte(rest[pos+1:], rest[pos])
+		if end < 0 {
+			return 0, true, true
+		}
+		return pos + end + 2, false, true
+	}
+	i := pos
+	for i < len(rest) && isUnquotedAttrByte(rest[i]) {
+		i++
+	}
+	if i == pos {
+		return 0, false, false
+	}
+	return i, i == len(rest), true
+}
+
+func isPlausibleAutolink(rest []byte, before rune) bool {
+	if hasAutolinkDisallowedByte(rest) {
+		return false
+	}
+	if colon := bytes.IndexByte(rest, ':'); colon >= 0 {
+		return isPlausibleURIScheme(rest[:colon])
+	}
+	if at := bytes.IndexByte(rest, '@'); at >= 0 {
+		return isPlausibleEmailAutolink(rest[:at], rest[at+1:])
+	}
+	return !isOperandBeforeAngle(before) && allBytes(rest, isEmailLocalByte)
+}
+
+func isOperandBeforeAngle(r rune) bool {
+	if r == utf8.RuneError {
+		return false
+	}
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || strings.ContainsRune("_)]}", r)
+}
+
+func isPlausibleURIScheme(scheme []byte) bool {
+	return len(scheme) >= 2 && len(scheme) <= 32 && isASCIIAlpha(scheme[0]) && allBytes(scheme[1:], isSchemeByte)
+}
+
+func isPlausibleEmailAutolink(local, domain []byte) bool {
+	if len(local) == 0 || !allBytes(local, isEmailLocalByte) {
+		return false
+	}
+	if bytes.HasPrefix(domain, []byte("-")) || bytes.HasPrefix(domain, []byte(".")) || bytes.Contains(domain, []byte("..")) {
+		return false
+	}
+	return allBytes(domain, isEmailDomainByte)
+}
+
+func hasAutolinkDisallowedByte(rest []byte) bool {
+	for _, b := range rest {
+		if b <= ' ' || b == '<' {
+			return true
+		}
+	}
+	return false
+}
+
+func allBytes(data []byte, pred func(byte) bool) bool {
+	for _, b := range data {
+		if !pred(b) {
+			return false
+		}
+	}
+	return true
+}
+
+func skipHTMLSpaces(data []byte, pos int) int {
+	for pos < len(data) && isHTMLSpace(data[pos]) {
+		pos++
+	}
+	return pos
+}
+
+func isHTMLSpace(b byte) bool {
+	return b == ' ' || b == '\t'
+}
+
+func isASCIIAlpha(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+func isASCIIDigit(b byte) bool {
+	return b >= '0' && b <= '9'
+}
+
+func isTagNameByte(b byte) bool {
+	return isASCIIAlpha(b) || isASCIIDigit(b) || b == '-'
+}
+
+func isAttrNameStart(b byte) bool {
+	return isASCIIAlpha(b) || b == '_' || b == ':'
+}
+
+func isAttrNameByte(b byte) bool {
+	return isAttrNameStart(b) || isASCIIDigit(b) || b == '.' || b == '-'
+}
+
+func isUnquotedAttrByte(b byte) bool {
+	return b > ' ' && bytes.IndexByte([]byte("\"'=<>`"), b) < 0
+}
+
+func isSchemeByte(b byte) bool {
+	return isTagNameByte(b) || b == '+' || b == '.'
+}
+
+func isEmailDomainByte(b byte) bool {
+	return isTagNameByte(b) || b == '.'
+}
+
+func isEmailLocalByte(b byte) bool {
+	return isASCIIAlpha(b) || isASCIIDigit(b) || bytes.IndexByte([]byte(".!#$%&'*+/=?^_`{|}~-"), b) >= 0
 }
 
 type healDelimiterParser struct{}
