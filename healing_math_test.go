@@ -76,6 +76,8 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"[outer [ref]]($x$)\n\n[ref]: https://example.org", []string{"x"}},
 		{"$f[x](y)$", []string{"f[x](y)"}},
 		{"$dp[i](u.val)$", []string{"dp[i](u.val)"}},
+		{"$φ[i](u.val)$", []string{"φ[i](u.val)"}},
+		{"$α₁[i](u.val)$", []string{"α₁[i](u.val)"}},
 		{"$2+f[x](y)$", []string{"2+f[x](y)"}},
 		{"$2 + f[x](y)$", []string{"2 + f[x](y)"}},
 		{"$2 f[x](y)^2$", []string{"2 f[x](y)^2"}},
@@ -90,6 +92,7 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$AB: [x](y)$", []string{"AB: [x](y)"}},
 		{"$PATH: f[x](y)$", []string{"PATH: f[x](y)"}},
 		{"$FN! f[x](y)$", []string{"FN! f[x](y)"}},
+		{"$FN! [x](y)$", []string{"FN! [x](y)"}},
 		{"$LHS = f[x](y)$", []string{"LHS = f[x](y)"}},
 		{"$LHS := f[x](y)$", []string{"LHS := f[x](y)"}},
 		{"$LHS:=f[x](y)$", []string{"LHS:=f[x](y)"}},
@@ -97,15 +100,24 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"Set $PATH: see [guide](guide.md)($x$).", []string{"x"}},
 		{"Set $HOME/bin: see [guide](guide.md) ($x$).", []string{"x"}},
 		{"Set $HOME/bin: see [guide](guide.md)($x$).", []string{"x"}},
+		{"Set $HOME via [guide](overview) ($\\alpha$).", []string{"\\alpha"}},
+		{"Set $HOME via [guide](overview)($x$).", []string{"x"}},
+		{"Set $PATH for non-[POSIX](overview) ($\\alpha$).", []string{"\\alpha"}},
+		{"Check $HOME! See [guide](overview) ($\\alpha$).", []string{"\\alpha"}},
+		{"Cost $5($x$).", []string{"x"}},
 		{"$\\sqrt[3]{8}$\n\n[3]: /notes", []string{"\\sqrt[3]{8}"}},
 		{"$a[i][j](x)$\n\n[j]: /notes", []string{"a[i][j](x)"}},
 		{"$f[x](y)$ and [guide](https://example.org \"Run `setup` from bash$\")", []string{"f[x](y)"}},
 		{"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\")($f[x](y)$)", []string{"f[x](y)"}},
 		{"Pay $5 [guide](https://example.org) + 1$", nil},
 		{"Pay $5 via [guide](guide.md) + 1$", nil},
+		{"Pay $5 via [guide](overview) + 1$.", nil},
+		{"Pay $5 via [guide][ref] + 1$.\n\n[ref]: /overview", nil},
 		{"Set $HOME via [guide](https://example.org) and pay 5$", nil},
 		{"Set $HOME via [guide](guide.md) and pay 5$", nil},
 		{"Set $PATH: see [guide](overview) and pay 5$", nil},
+		{"Use $f[i](x)$per item", nil},
+		{"Use $2 + f[i](x)$per item", nil},
 	} {
 		checkRootMathFormulas(t, tc.src, tc.wantMath)
 	}
@@ -136,33 +148,27 @@ func TestPriceAndShellVarBeforeDollarLinkTitleKeepLinksAndMath(t *testing.T) {
 		"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\")",
 		"Set $HOME via [guide](https://example.org)",
 	} {
-		checkLinkWithoutMath(t, src)
+		checkLinkWithoutMath(t, src, "https://example.org")
 	}
 	for _, src := range []string{
 		"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\")($x$)",
 		"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\") and $x$",
 		"[guide][ref]($x$)\n\n[ref]: https://example.org",
 	} {
-		checkLinkWithTrailingMath(t, src, "https://example.org")
+		checkLinkWithTrailingMath(t, src, "https://example.org", "x")
 	}
 	checkRelativeShellLinkCases(t)
+	checkExtensionlessAndRejectedCloserCases(t)
 }
 
 func checkRelativeShellLinkCases(t *testing.T) {
 	t.Helper()
-	for _, previewOnly := range []string{
+	for _, src := range []string{
 		"Set $PATH: see [guide](guide.md)",
 		"Set $HOME/bin: see [guide](guide.md)",
 		"Set $HOME via [guide](guide.md)",
 	} {
-		for _, got := range []string{marksani.Render([]byte(previewOnly)), marksani.Preview([]byte(previewOnly))} {
-			if !strings.Contains(got, `<a href="guide.md">guide</a>`) || strings.Contains(got, `math-inline`) {
-				t.Fatalf("unexpected relative link output for %q: %q", previewOnly, got)
-			}
-		}
-		if len(marksani.PreviewBlocks([]byte(previewOnly))[0].Runs) < 2 {
-			t.Fatalf("PreviewBlocks(%q) swallowed link into math: %+v", previewOnly, marksani.PreviewBlocks([]byte(previewOnly)))
-		}
+		checkLinkWithoutMath(t, src, "guide.md")
 	}
 	for _, src := range []string{
 		"Set $PATH: see [guide](guide.md) ($x$).",
@@ -171,14 +177,42 @@ func checkRelativeShellLinkCases(t *testing.T) {
 		"Set $HOME/bin: see [guide](guide.md)($x$).",
 		"Pay $5: see [guide](guide.md)($x$).",
 	} {
-		checkLinkWithTrailingMath(t, src, "guide.md")
+		checkLinkWithTrailingMath(t, src, "guide.md", "x")
 	}
 }
 
-func checkLinkWithoutMath(t *testing.T, src string) {
+func checkExtensionlessAndRejectedCloserCases(t *testing.T) {
+	t.Helper()
+	for _, src := range []string{
+		"Check $HOME! [guide](overview)",
+		"Check $HOME! See [guide](overview)",
+		"Pay $5 via [guide](overview) + 1$.",
+	} {
+		checkLinkWithoutMath(t, src, "overview")
+	}
+	checkLinkWithoutMath(t, "Pay $5 via [guide][ref] + 1$.\n\n[ref]: /overview", "/overview")
+	for _, tc := range []struct{ src, tex string }{
+		{"Set $HOME via [guide](overview) ($\\alpha$).", `\alpha`},
+		{"Set $HOME via [guide](overview)($x$).", "x"},
+		{"Check $HOME! See [guide](overview) ($\\alpha$).", `\alpha`},
+	} {
+		checkLinkWithTrailingMath(t, tc.src, "overview", tc.tex)
+	}
+	for _, src := range []string{
+		"Use $f[i](x)$per item",
+		"Use $φ[i](u.val)$per item",
+		"Use $2 + f[i](x)$per item",
+	} {
+		if strings.Contains(marksani.Preview([]byte(src)), "math-inline") || strings.Contains(marksani.Render([]byte(src)), "math-inline") {
+			t.Fatalf("rejected closer reopened inline math for %q: preview=%q render=%q", src, marksani.Preview([]byte(src)), marksani.Render([]byte(src)))
+		}
+	}
+}
+
+func checkLinkWithoutMath(t *testing.T, src, href string) {
 	t.Helper()
 	for _, got := range []string{marksani.Render([]byte(src)), marksani.Preview([]byte(src))} {
-		if !strings.Contains(got, `<a href="https://example.org"`) || strings.Contains(got, `math-inline`) {
+		if !strings.Contains(got, `<a href="`+href+`"`) || strings.Contains(got, `math-inline`) {
 			t.Fatalf("unexpected output for %q: %q", src, got)
 		}
 	}
@@ -187,10 +221,10 @@ func checkLinkWithoutMath(t *testing.T, src string) {
 	}
 }
 
-func checkLinkWithTrailingMath(t *testing.T, src, href string) {
+func checkLinkWithTrailingMath(t *testing.T, src, href, tex string) {
 	t.Helper()
 	for _, got := range []string{marksani.Render([]byte(src)), marksani.Preview([]byte(src))} {
-		if !strings.Contains(got, `<a href="`+href+`"`) || !strings.Contains(got, `<span class="math-inline">x</span>`) {
+		if !strings.Contains(got, `<a href="`+href+`"`) || !strings.Contains(got, `<span class="math-inline">`+tex+`</span>`) {
 			t.Fatalf("missing link or inline math for %q: %q", src, got)
 		}
 	}
@@ -494,6 +528,9 @@ func TestTableLinkTitleAndHTMLBackticks(t *testing.T) {
 		"| [`a|b`](https://example.org \"`\") | [B](https://example.org '`') |\n| --- | --- |\n",
 		"| <span title=\"`\">A</span> | <span title=\"`\">B</span> |\n| --- | --- |\n",
 		"| <a`b@example.org> | <c`d@example.org> |\n| --- | --- |\n",
+		"| <1`a@example.org> | <2`b@example.org> |\n| --- | --- |\n",
+		"| <!`a@example.org> | <?`b@example.org> |\n| --- | --- |\n",
+		"| <1`a> a|b` | tail |\n| --- | --- |\n",
 		"| <x:`> a|b` | tail |\n| --- | --- |\n",
 		"| [A](foo(bar \"`\") | [B](https://example.org \"`\") |\n| --- | --- |\n",
 	} {

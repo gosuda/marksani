@@ -295,6 +295,15 @@ func closedAngleSpanLen(sub []byte) int {
 	if len(sub) < 3 {
 		return 0
 	}
+	if isEmailLocalByte(sub[1]) {
+		if n := closedAutolinkLen(sub); n > 0 {
+			return n
+		}
+	}
+	return closedHTMLLen(sub)
+}
+
+func closedHTMLLen(sub []byte) int {
 	switch sub[1] {
 	case '?':
 		return suffixSpanLen(sub, 2, "?>")
@@ -304,10 +313,7 @@ func closedAngleSpanLen(sub []byte) int {
 		if !isASCIIAlpha(sub[1]) {
 			return 0
 		}
-		if n := closedOpenTagLen(sub); n > 0 {
-			return n
-		}
-		return closedAutolinkLen(sub)
+		return closedOpenTagLen(sub)
 	}
 }
 
