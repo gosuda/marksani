@@ -902,12 +902,13 @@ func validClosedInlineBody(content []byte, closeIdx int, body []byte) bool {
 
 func (s inlineMathScan) nextCloser(window []byte) int {
 	base := s.seg.Start
+	tails := linkTailCursor(s.ranges.linkTails)
 	for i := 1; i < len(window); i++ {
 		switch window[i] {
 		case '\\':
 			i++
 		case '$':
-			if !inFollowingSpan(s.ranges.linkTails, base, base+i) {
+			if !tails.contains(base, base+i) {
 				return i
 			}
 		}
@@ -915,11 +916,15 @@ func (s inlineMathScan) nextCloser(window []byte) int {
 	return -1
 }
 
-func inFollowingSpan(spans [][2]int, base, pos int) bool {
-	for _, r := range spans {
-		if r[0] > base && pos >= r[0] && pos < r[1] {
-			return true
+type linkTailCursor [][2]int
+
+func (c *linkTailCursor) contains(base, pos int) bool {
+	for len(*c) > 0 {
+		span := (*c)[0]
+		if span[0] > base && pos < span[1] {
+			return pos >= span[0]
 		}
+		*c = (*c)[1:]
 	}
 	return false
 }
@@ -1009,29 +1014,37 @@ func (s inlineMathScan) hasOpenProseLink(base int) bool {
 	return s.crossedPrefixedLink(base, stop, shellBridge, true)
 }
 
+type formulaBoundary struct {
+	stop    int
+	closed  bool
+	checked bool
+	next    bool
+}
+
 func (s inlineMathScan) crossedPrefixedLink(base, stop int, spec bridgeSpec, allowPunctOnly bool) bool {
+	boundary := formulaBoundary{stop: stop}
 	for _, r := range s.ranges.links {
 		if r[0] <= base || r[1] > stop {
 			continue
 		}
-		if s.matchesPrefixedLink(r, stop, s.src[base+1:r[0]], spec, allowPunctOnly) {
+		if s.matchesPrefixedLink(r, &boundary, s.src[base+1:r[0]], spec, allowPunctOnly) {
 			return true
 		}
 	}
 	return false
 }
 
-func (s inlineMathScan) matchesPrefixedLink(r [2]int, stop int, prefix []byte, spec bridgeSpec, allowPunctOnly bool) bool {
+func (s inlineMathScan) matchesPrefixedLink(r [2]int, boundary *formulaBoundary, prefix []byte, spec bridgeSpec, allowPunctOnly bool) bool {
 	attached := isAttachedLinkStart(s.src, r[0])
 	if !hasPrefixedLinkLead(prefix, spec, attached) {
 		return false
 	}
 	linkSpec := spec
-	linkSpec.proseLink = s.isProseStyledLink(r, stop)
+	linkSpec.proseLink = s.isProseStyledLink(r, boundary)
 	if attached && !canAttachCJKLink(prefix, linkSpec) {
 		return false
 	}
-	open := !attached && (allowPunctOnly || endsAtFormulaIntro(s.src[r[1]:stop]))
+	open := !attached && (allowPunctOnly || endsAtFormulaIntro(s.src[r[1]:boundary.stop]))
 	return hasTokenProseBridge(prefix, linkSpec, open)
 }
 
@@ -1043,14 +1056,16 @@ func hasPrefixedLinkLead(prefix []byte, spec bridgeSpec, attached bool) bool {
 	return n > 0 && n < len(prefix)
 }
 
-func (s inlineMathScan) isProseStyledLink(link [2]int, stop int) bool {
+func (s inlineMathScan) isProseStyledLink(link [2]int, boundary *formulaBoundary) bool {
 	if !s.hasProseLinkShape(link) {
 		return false
 	}
-	after := s.src[link[1]:stop]
-	hasCloser := stop < len(s.src) && s.src[stop] == '$'
-	nextFormula := hasCloser && s.startsSeparateClosedFormula(stop)
-	return validProseLinkAfter(after, hasCloser, nextFormula)
+	if !boundary.checked {
+		boundary.closed = boundary.stop < len(s.src) && s.src[boundary.stop] == '$'
+		boundary.next = boundary.closed && s.startsSeparateClosedFormula(boundary.stop)
+		boundary.checked = true
+	}
+	return validProseLinkAfter(s.src[link[1]:boundary.stop], boundary.closed, boundary.next)
 }
 
 func (s inlineMathScan) hasProseLinkShape(link [2]int) bool {
@@ -1114,7 +1129,7 @@ func isFormulaSepStart(first rune, body []byte) bool {
 	if first == '.' {
 		return len(body) < 2 || !isASCIIDigit(body[1])
 	}
-	return strings.ContainsRune(")},;:?!、，。；：？！）】》」』”’", first)
+	return strings.ContainsRune(")]},;:?!、，。；：？！）】》」』”’", first)
 }
 
 func (s inlineMathScan) crossedLookaheadLink(base, stop int) bool {
@@ -1166,13 +1181,14 @@ func hasLetterOrDigit(body []byte) bool {
 }
 
 func (s inlineMathScan) nextFormulaCloser(base int, tail []byte) int {
+	tails := linkTailCursor(s.ranges.linkTails)
 	limit := min(len(tail), maxInlineMathBytes+2)
 	for i := 1; i < limit; i++ {
 		if n := stepLookaheadSkip(tail, i); n > 0 {
 			i += n
 			continue
 		}
-		if tail[i] == '$' && !inFollowingSpan(s.ranges.linkTails, base, base+i) {
+		if tail[i] == '$' && !tails.contains(base, base+i) {
 			return i
 		}
 	}

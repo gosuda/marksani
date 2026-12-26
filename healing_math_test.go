@@ -78,6 +78,8 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$AB: 数量(件数)$、其中$\\alpha$", []string{"AB: 数量(件数)"}},
 		{"$AB: 数量(件数)$、其中：$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
 		{"($AB: 数量(件数)$)其中：$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"[$AB: 数量(件数)$] and [$\\alpha$]", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"[$AB: 数量(件数)$] and [$x^2$]", []string{"AB: 数量(件数)", "x^2"}},
 		{"Set $HOME for 1920×1080 output ($x$).", []string{"x"}},
 		{"Pay $5 [guide](https://example.org \"Run `setup` from bash$\")", nil},
 		{"Set $HOME via [guide](https://example.org \"Run `setup` from bash$\") ($x$)", []string{"x"}},
