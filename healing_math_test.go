@@ -68,6 +68,7 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$x+$5+$2+1$", []string{"2+1"}},
 		{"$x+$y+$z$", []string{"z"}},
 		{"Set $HOME to $5 and $x$", []string{"x"}},
+		{"Pay $5 [guide](https://example.org \"Run `setup` from bash$\")", nil},
 	} {
 		checkRootMathFormulas(t, tc.src, tc.wantMath)
 	}
@@ -89,6 +90,17 @@ func checkRootMathFormulas(t *testing.T, src string, want []string) {
 	for cut := 0; cut <= len(src); cut++ {
 		checkStream(t, src, cut)
 		checkBlockSplit(t, []byte(src), cut)
+	}
+}
+
+func TestPriceBeforeDollarLinkTitleKeepsLink(t *testing.T) {
+	const src = "Pay $5 [guide](https://example.org \"Run `setup` from bash$\")"
+	got := marksani.Render([]byte(src))
+	if !strings.Contains(got, `<a href="https://example.org"`) || !strings.Contains(got, `>guide</a>`) {
+		t.Fatalf("link swallowed by price-like math: %q", got)
+	}
+	if strings.Contains(got, `math-inline`) {
+		t.Fatalf("price and link title became inline math: %q", got)
 	}
 }
 

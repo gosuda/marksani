@@ -20,12 +20,15 @@ type tableRowSplit struct {
 }
 
 type codeScanner struct {
-	line     []byte
-	offset   int
-	tableRow bool
-	brackets []bool
-	failed   map[int]bool
-	matched  [][2]int
+	line         []byte
+	offset       int
+	tableRow     bool
+	brackets     []bool
+	failed       map[int]bool
+	matched      [][2]int
+	linkTails    [][2]int
+	cellEnd      int
+	cellEndValid bool
 }
 
 func backslashesBefore(line []byte, minIdx, pos int) int {
@@ -44,15 +47,24 @@ func matchedBacktickRanges(line []byte, offset int) [][2]int {
 	return scanCodeRanges(line, offset, false)
 }
 
+type inlineRangeScan struct {
+	code      [][2]int
+	linkTails [][2]int
+}
+
 func scanCodeRanges(line []byte, offset int, tableRow bool) [][2]int {
-	if bytes.IndexByte(line, '`') < 0 {
-		return nil
+	return scanInlineRanges(line, offset, tableRow).code
+}
+
+func scanInlineRanges(line []byte, offset int, tableRow bool) inlineRangeScan {
+	if bytes.IndexByte(line, '`') < 0 && bytes.IndexByte(line, '[') < 0 {
+		return inlineRangeScan{}
 	}
 	s := codeScanner{line: line, offset: offset, tableRow: tableRow}
 	for pos := 0; pos < len(line); {
 		pos = s.step(pos)
 	}
-	return s.matched
+	return inlineRangeScan{code: s.matched, linkTails: s.linkTails}
 }
 
 func (s *codeScanner) step(pos int) int {
@@ -82,6 +94,7 @@ func (s *codeScanner) stepBracketOrPipe(pos int) int {
 	case '|':
 		if s.tableRow {
 			s.brackets = s.brackets[:0]
+			s.cellEndValid = false
 		}
 		return pos + 1
 	case '!':
@@ -111,6 +124,7 @@ func (s *codeScanner) stepCloseBracket(pos int) int {
 	if !ok {
 		return pos + 1
 	}
+	s.linkTails = append(s.linkTails, [2]int{s.offset + pos + 1, s.offset + end})
 	if !isImage {
 		s.dropLinkBrackets()
 	}
@@ -131,16 +145,23 @@ func (s *codeScanner) cellLimit(from int) int {
 	if !s.tableRow {
 		return len(s.line)
 	}
+	if s.cellEndValid && s.cellEnd >= from {
+		return s.cellEnd
+	}
 	for i := from; i < len(s.line); i++ {
 		if s.line[i] == '\\' && i+1 < len(s.line) {
 			i++
 			continue
 		}
 		if s.line[i] == '|' {
+			s.cellEnd = i
+			s.cellEndValid = true
 			return i
 		}
 	}
-	return len(s.line)
+	s.cellEnd = len(s.line)
+	s.cellEndValid = true
+	return s.cellEnd
 }
 
 func closedInlineDestEnd(buf []byte, from, limit int) (int, bool) {

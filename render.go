@@ -153,7 +153,7 @@ type fragmentContext struct {
 	delimRuns         map[ast.Node]int
 	pushedDelims      map[ast.Node][]delimRecord
 	missingCloser     map[string]bool
-	codeRanges        map[ast.Node][][2]int
+	inlineRanges      map[ast.Node]inlineRangeScan
 	invalidDollars    map[int]bool
 }
 

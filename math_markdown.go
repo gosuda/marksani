@@ -262,21 +262,25 @@ func blankAfterQuotes(parent ast.Node, line []byte) bool {
 	return len(bytes.Trim(line, " \t\n")) == 0
 }
 
-func (pc *fragmentContext) blockCode(parent ast.Node, src []byte) [][2]int {
-	if ranges, ok := pc.codeRanges[parent]; ok {
+func (pc *fragmentContext) blockInlineRanges(parent ast.Node, src []byte) inlineRangeScan {
+	if ranges, ok := pc.inlineRanges[parent]; ok {
 		return ranges
 	}
-	if pc.codeRanges == nil {
-		pc.codeRanges = make(map[ast.Node][][2]int)
+	if pc.inlineRanges == nil {
+		pc.inlineRanges = make(map[ast.Node]inlineRangeScan)
 	}
-	var ranges [][2]int
+	var ranges inlineRangeScan
 	if lines := nodeSource(parent); len(lines) > 0 {
 		first := lines[0].Start
 		last := lines[len(lines)-1].Stop
-		ranges = matchedBacktickRanges(src[first:last], first)
+		ranges = scanInlineRanges(src[first:last], first, false)
 	}
-	pc.codeRanges[parent] = ranges
+	pc.inlineRanges[parent] = ranges
 	return ranges
+}
+
+func (pc *fragmentContext) blockCode(parent ast.Node, src []byte) [][2]int {
+	return pc.blockInlineRanges(parent, src).code
 }
 
 func (pc *fragmentContext) codeWindow(parent ast.Node, src []byte, base, lineLen int) (int, bool) {
@@ -514,6 +518,7 @@ type inlineMathScan struct {
 	content    []byte
 	scanLen    int
 	beforeCode bool
+	linkTails  [][2]int
 	seg        text.Segment
 	block      text.Reader
 	fc         *fragmentContext
@@ -534,6 +539,7 @@ func (inlineMathParser) Parse(parent ast.Node, block text.Reader, pc parser.Cont
 		content:    content,
 		scanLen:    scanLen,
 		beforeCode: beforeCode,
+		linkTails:  fc.blockInlineRanges(parent, block.Source()).linkTails,
 		seg:        seg,
 		block:      block,
 		fc:         fc,
@@ -612,7 +618,7 @@ func eligibleDollarFirst(content []byte, before rune) (rune, bool) {
 }
 
 func (s inlineMathScan) parseDigit(window []byte) ast.Node {
-	closeIdx := nextUnescapedDollar(window, 1)
+	closeIdx := s.nextUnescapedDollarOutsideLinkTail(window, 1)
 	if closeIdx < 0 {
 		return nil
 	}
@@ -629,13 +635,8 @@ func (s inlineMathScan) parseDigit(window []byte) ast.Node {
 }
 
 func (s inlineMathScan) parseAlpha(window []byte) ast.Node {
-	for i := 1; i < len(window); i++ {
-		switch window[i] {
-		case '\\':
-			i++
-		case '$':
-			return s.finishClosedAlpha(i)
-		}
+	if closeIdx := s.nextUnescapedDollarOutsideLinkTail(window, 1); closeIdx >= 0 {
+		return s.finishClosedAlpha(closeIdx)
 	}
 	if s.beforeCode || s.fc.inProtectedLabel(s.parent, s.seg.Start) {
 		return nil
@@ -690,6 +691,27 @@ func nextUnescapedDollar(window []byte, from int) int {
 		}
 	}
 	return -1
+}
+
+func (s inlineMathScan) nextUnescapedDollarOutsideLinkTail(window []byte, from int) int {
+	for {
+		idx := nextUnescapedDollar(window, from)
+		if idx < 0 {
+			return -1
+		}
+		abs := s.seg.Start + idx
+		inside := false
+		for _, r := range s.linkTails {
+			if abs >= r[0] && abs < r[1] {
+				inside = true
+				break
+			}
+		}
+		if !inside {
+			return idx
+		}
+		from = idx + 1
+	}
 }
 
 func hasUnescapedDollar(body []byte) bool {
