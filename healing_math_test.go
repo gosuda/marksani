@@ -87,15 +87,30 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$AB: 数量(件数)$+<span title=\"a\">b</span>+$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
 		{"$AB: 数量(件数)$+1+$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
 		{"$AB: 数量(件数)$-1-$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
-		{"$AB: 数量(件数)$+1$\\alpha$", []string{"AB: 数量(件数)"}},
-		{"$AB: 数量(件数)$-1$\\alpha$", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$+1,$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"$AB: 数量(件数)$-1,$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
 		{"$AB: 数量(件数)$+x+$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"$AB: 数量(件数)$+\\alpha+$(1)$", []string{"AB: 数量(件数)"}},
 		{"$AB: 数量(件数)$[1]$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
 		{"$AB: 数量(件数)$|x|$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
 		{"$AB: 数量(件数)$+1+$\\alpha$+2+$\\beta$", []string{"AB: 数量(件数)", "\\alpha", "\\beta"}},
 		{"$AB，$+1+$\\alpha$", []string{"AB，", "\\alpha"}},
 		{"设置 $HOME: 见指南(可选)$\\alpha$+1+$\\beta$。", []string{"\\alpha", "\\beta"}},
+		{"设置 $HOME，$\\frac{a}{b}$+1+$\\beta$", []string{"\\frac{a}{b}", "\\beta"}},
+		{"设置 $HOME: 见指南(可选)$\\frac{a}{b}$+1+$\\beta$", []string{"\\frac{a}{b}", "\\beta"}},
+		{"设置 $HOME，$[1]$[2]$\\beta$", []string{"[1]", "\\beta"}},
+		{"设置 $HOME，$\\alpha$-y$。", []string{"\\alpha"}},
+		{"设置 $HOME: 见指南(可选)$\\alpha$-y$。", []string{"\\alpha"}},
+		{"设置 $HOME: 见[指南](overview)(optional)$\\alpha$-y$。", []string{"\\alpha"}},
+		{"设置 $HOME，$+1$-y$。", []string{"+1"}},
 		{"设置 $HOME: 见指南(可选)$x^+$。", []string{"x^+"}},
+		{"设置 $HOME，$\\alpha^*$。", []string{"\\alpha^*"}},
+		{"设置 $HOME: 见指南(可选)$x^*$。", []string{"x^*"}},
+		{"设置 $HOME，$x^ *$。", []string{"x^ *"}},
+		{"设置 $HOME，$x_+$。", []string{"x_+"}},
+		{"设置 $HOME，$\\mathbb{R}_>$。", []string{"\\mathbb{R}_>"}},
+		{"设置 $HOME，$\\left< x \\right>$。", []string{"\\left< x \\right>"}},
+		{"设置 $HOME，$\\left( x \\right/$。", []string{"\\left( x \\right/"}},
 		{"$AB: 数量(件数)$<!-- price$ -->", []string{"AB: 数量(件数)"}},
 		{"$AB: 数量(件数)$<?pi price$ ?>", []string{"AB: 数量(件数)"}},
 		{"$AB: 数量(件数)$<![CDATA[price$]]>", []string{"AB: 数量(件数)"}},
@@ -797,5 +812,28 @@ func TestMathIntervalAndNoteEscapesStayLinear(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Fatalf("linear math/link stress suite took %v, want <= 5s", elapsed)
+	}
+}
+
+func TestLookaheadPreviewParityAndFrontierHealing(t *testing.T) {
+	for _, src := range []string{
+		"设置 $HOME，$\\frac{a}{b}$+1+$\\beta$",
+		"设置 $HOME，$\\alpha$-y$。",
+		"设置 $HOME，$\\alpha^*$。",
+		"$AB: 数量(件数)$+1+$\\alpha$",
+	} {
+		if got, want := marksani.Preview([]byte(src)), marksani.Render([]byte(src)); got != want {
+			t.Fatalf("Preview(%q) = %q, want Render %q", src, got, want)
+		}
+	}
+	for _, tc := range []struct{ src, want string }{
+		{"设置 $HOME，$\\alpha+", "<p>设置 $HOME，<span class=\"math-inline\">\\alpha+</span></p>\n"},
+		{"$AB: 数量(件数)$+1+$\\alpha", "<p><span class=\"math-inline\">AB: 数量(件数)</span>+1+<span class=\"math-inline\">\\alpha</span></p>\n"},
+		{"设置 $HOME，$[1]$[2]$\\beta", "<p>设置 $HOME，<span class=\"math-inline\">[1]</span>[2]<span class=\"math-inline\">\\beta</span></p>\n"},
+		{"$AB: 数量(件数)$+<span title=\"price", "<p><span class=\"math-inline\">AB: 数量(件数)</span>+</p>\n"},
+	} {
+		if got := marksani.Preview([]byte(tc.src)); got != tc.want {
+			t.Fatalf("Preview(%q) = %q, want %q", tc.src, got, tc.want)
+		}
 	}
 }

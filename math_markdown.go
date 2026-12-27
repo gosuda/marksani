@@ -974,7 +974,10 @@ func validClosedInlineBody(content []byte, closeIdx int, body []byte) bool {
 }
 
 func (s inlineMathScan) nextCloser(window []byte) int {
-	base := s.seg.Start
+	return s.nextCloserAt(s.seg.Start, window)
+}
+
+func (s inlineMathScan) nextCloserAt(base int, window []byte) int {
 	tails := newFollowingSpanCursor(s.ranges.linkTails, base)
 	for i := 1; i < len(window); i++ {
 		if window[i] == '\\' {
@@ -1174,20 +1177,37 @@ func (s inlineMathScan) startsOpenFrontierFormula(stop int) bool {
 		return false
 	}
 	trimmed, ok := openAlphaCandidate(tail, stop, s.fc)
-	if !ok || !s.validFrontierLookahead(stop, first, trimmed) {
+	if !ok || !s.validFrontierLookahead(stop, first, tail[:1+len(trimmed)]) {
 		return false
 	}
 	return !s.hasOpenProseLinkAt(stop, s.seg.Start+len(s.content))
 }
 
-func (s inlineMathScan) validFrontierLookahead(stop int, first rune, trimmed []byte) bool {
+func (s inlineMathScan) validFrontierLookahead(stop int, first rune, window []byte) bool {
+	if s.nextCloserAt(stop, window) >= 0 || s.hasFrontierIncompleteHTML(stop, window) {
+		return false
+	}
+	trimmed := window[1:]
 	if !canStartLookaheadFormula(first, trimmed) || !hasAlphaOrCommand(trimmed) {
 		return false
 	}
 	if s.crossedAngleSpan(stop, s.seg.Start+len(s.content)) {
 		return false
 	}
-	return validLookaheadBody(first, trimmed)
+	return validLookaheadBody(first, trimmed, false)
+}
+
+func (s inlineMathScan) hasFrontierIncompleteHTML(base int, window []byte) bool {
+	for i := 1; i < len(window); i++ {
+		if window[i] == '\\' {
+			i++
+			continue
+		}
+		if s.startsFrontierIncompleteHTML(base, window, i) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s inlineMathScan) canOpenFrontierAt(stop int) bool {
@@ -1203,17 +1223,13 @@ func (s inlineMathScan) runeBefore(pos int) rune {
 }
 
 func (s inlineMathScan) startsSeparateClosedFormula(stop int) bool {
-	if s.fc.isInvalidDollar(stop) || isAlnumRune(s.runeBefore(stop)) {
+	if s.fc.isInvalidDollar(stop) {
 		return false
 	}
 	if cached, ok := s.fc.cachedLookaheadMath(stop); ok {
 		return cached
 	}
 	return s.resolveLookaheadChain(stop)
-}
-
-func isAlnumRune(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsNumber(r)
 }
 
 func (s inlineMathScan) resolveLookaheadChain(stop int) bool {
@@ -1249,7 +1265,7 @@ func (s inlineMathScan) nextLookaheadFormulaStop(stop int) (int, bool) {
 	if rel < 0 || rel >= end {
 		return 0, false
 	}
-	nextStop, ok := s.closedLookaheadStopAt(stop, s.content[rel:end], 0)
+	nextStop, ok := s.closedLookaheadStopAt(stop, s.content[rel:end], s.runeBefore(stop))
 	if !ok || s.startsOpenFrontierFormula(nextStop) {
 		return 0, false
 	}
@@ -1269,7 +1285,7 @@ func (s inlineMathScan) closedLookaheadStopAt(stop int, tail []byte, before rune
 	if !canStartLookaheadFormula(first, body) || s.crossedLookaheadSpan(stop, stop+closeIdx) {
 		return falsePos()
 	}
-	if !validLookaheadBody(first, body) {
+	if !validLookaheadBody(first, body, true) {
 		return falsePos()
 	}
 	return stop + closeIdx, true
@@ -1357,8 +1373,10 @@ func (s inlineMathScan) hasProseTailAt(end int) bool {
 	return ok && s.isProseTailSpan(tail)
 }
 
-func validLookaheadBody(first rune, body []byte) bool {
-	if !hasLetterOrDigit(body) || endsWithInfixMathOp(body) {
+const sizedDelimCommands = "|right|middle|left|big|Big|bigg|Bigg|bigl|Bigl|biggl|Biggl|bigr|Bigr|biggr|Biggr|bigm|Bigm|biggm|Biggm|"
+
+func validLookaheadBody(first rune, body []byte, closed bool) bool {
+	if !hasLetterOrDigit(body) || (closed && endsWithInfixMathOp(body)) {
 		return false
 	}
 	if unicode.IsDigit(first) {
@@ -1369,16 +1387,38 @@ func validLookaheadBody(first rune, body []byte) bool {
 
 func endsWithInfixMathOp(body []byte) bool {
 	last := body[len(body)-1]
-	if strings.IndexByte("*/=<>", last) >= 0 {
-		return !oddBackslashesBefore(body, len(body)-1)
-	}
-	if last != '+' && last != '-' {
+	if strings.IndexByte("+-*/=<>", last) < 0 || oddBackslashesBefore(body, len(body)-1) {
 		return false
 	}
-	if len(body) >= 2 && (body[len(body)-2] == '^' || body[len(body)-2] == '_') {
+	prev := bytes.TrimRight(body[:len(body)-1], " \t")
+	return !endsWithScriptMarker(prev) && !isSizedDelimiterSuffix(prev, last)
+}
+
+func endsWithScriptMarker(prev []byte) bool {
+	if len(prev) == 0 {
 		return false
 	}
-	return !oddBackslashesBefore(body, len(body)-1)
+	b := prev[len(prev)-1]
+	return (b == '^' || b == '_') && !oddBackslashesBefore(prev, len(prev)-1)
+}
+
+func isSizedDelimiterSuffix(prev []byte, delim byte) bool {
+	if delim != '<' && delim != '>' && delim != '/' {
+		return false
+	}
+	cmd, ok := trailingTeXControlWord(prev)
+	return ok && strings.Contains(sizedDelimCommands, "|"+string(cmd)+"|")
+}
+
+func trailingTeXControlWord(data []byte) ([]byte, bool) {
+	i := len(data)
+	for i > 0 && isASCIIAlpha(data[i-1]) {
+		i--
+	}
+	if i == 0 || i == len(data) || data[i-1] != '\\' || oddBackslashesBefore(data, i-1) {
+		return nil, false
+	}
+	return data[i:], true
 }
 
 func hasAlphaOrCommand(body []byte) bool {
