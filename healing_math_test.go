@@ -820,13 +820,22 @@ func TestLookaheadPreviewParityAndFrontierHealing(t *testing.T) {
 		"设置 $HOME，$\\frac{a}{b}$+1+$\\beta$",
 		"设置 $HOME，$\\alpha$-y$。",
 		"设置 $HOME，$\\alpha^*$。",
+		"设置 $HOME，$∞$。",
 		"$AB: 数量(件数)$+1+$\\alpha$",
+		"$AB: 数量(件数)$+[指南](overview)",
 	} {
 		if got, want := marksani.Preview([]byte(src)), marksani.Render([]byte(src)); got != want {
 			t.Fatalf("Preview(%q) = %q, want Render %q", src, got, want)
 		}
 	}
 	for _, tc := range []struct{ src, want string }{
+		{"设置 $HOME，$+1", "<p>设置 $HOME，<span class=\"math-inline\">+1</span></p>\n"},
+		{"设置 $HOME，$-1", "<p>设置 $HOME，<span class=\"math-inline\">-1</span></p>\n"},
+		{"设置 $HOME，$[1]", "<p>设置 $HOME，<span class=\"math-inline\">[1]</span></p>\n"},
+		{"设置 $HOME，$.5", "<p>设置 $HOME，<span class=\"math-inline\">.5</span></p>\n"},
+		{"设置 $HOME，$|1|", "<p>设置 $HOME，<span class=\"math-inline\">|1|</span></p>\n"},
+		{"设置 $HOME，$∞", "<p>设置 $HOME，<span class=\"math-inline\">∞</span></p>\n"},
+		{"设置 $HOME，$f(", "<p>设置 $HOME，<span class=\"math-inline\">f(</span></p>\n"},
 		{"设置 $HOME，$\\alpha+", "<p>设置 $HOME，<span class=\"math-inline\">\\alpha+</span></p>\n"},
 		{"$AB: 数量(件数)$+1+$\\alpha", "<p><span class=\"math-inline\">AB: 数量(件数)</span>+1+<span class=\"math-inline\">\\alpha</span></p>\n"},
 		{"设置 $HOME，$[1]$[2]$\\beta", "<p>设置 $HOME，<span class=\"math-inline\">[1]</span>[2]<span class=\"math-inline\">\\beta</span></p>\n"},

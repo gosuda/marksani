@@ -1187,14 +1187,10 @@ func (s inlineMathScan) validFrontierLookahead(stop int, first rune, window []by
 	if s.nextCloserAt(stop, window) >= 0 || s.hasFrontierIncompleteHTML(stop, window) {
 		return false
 	}
-	trimmed := window[1:]
-	if !canStartLookaheadFormula(first, trimmed) || !hasAlphaOrCommand(trimmed) {
+	if !canStartLookaheadFormula(first, window[1:]) {
 		return false
 	}
-	if s.crossedAngleSpan(stop, s.seg.Start+len(s.content)) {
-		return false
-	}
-	return validLookaheadBody(first, trimmed, false)
+	return !s.crossedLookaheadSpan(stop, s.seg.Start+len(s.content))
 }
 
 func (s inlineMathScan) hasFrontierIncompleteHTML(base int, window []byte) bool {
@@ -1285,7 +1281,7 @@ func (s inlineMathScan) closedLookaheadStopAt(stop int, tail []byte, before rune
 	if !canStartLookaheadFormula(first, body) || s.crossedLookaheadSpan(stop, stop+closeIdx) {
 		return falsePos()
 	}
-	if !validLookaheadBody(first, body, true) {
+	if !validLookaheadBody(first, body) {
 		return falsePos()
 	}
 	return stop + closeIdx, true
@@ -1375,8 +1371,8 @@ func (s inlineMathScan) hasProseTailAt(end int) bool {
 
 const sizedDelimCommands = "|right|middle|left|big|Big|bigg|Bigg|bigl|Bigl|biggl|Biggl|bigr|Bigr|biggr|Biggr|bigm|Bigm|biggm|Biggm|"
 
-func validLookaheadBody(first rune, body []byte, closed bool) bool {
-	if !hasLetterOrDigit(body) || (closed && endsWithInfixMathOp(body)) {
+func validLookaheadBody(first rune, body []byte) bool {
+	if !hasMathAtom(body) || endsWithInfixMathOp(body) {
 		return false
 	}
 	if unicode.IsDigit(first) {
@@ -1421,28 +1417,14 @@ func trailingTeXControlWord(data []byte) ([]byte, bool) {
 	return data[i:], true
 }
 
-func hasAlphaOrCommand(body []byte) bool {
-	if bytes.IndexByte(body, '\\') >= 0 {
-		return true
-	}
-	for len(body) > 0 {
-		r, size := utf8.DecodeRune(body)
-		if unicode.IsLetter(r) {
-			return true
-		}
-		body = body[size:]
-	}
-	return false
-}
-
 func hasUnescapedLookaheadIntro(body []byte) bool {
 	return bytes.IndexByte(body, '\\') < 0 && endsAtFormulaIntro(body)
 }
 
-func hasLetterOrDigit(body []byte) bool {
+func hasMathAtom(body []byte) bool {
 	for len(body) > 0 {
 		r, size := utf8.DecodeRune(body)
-		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) || (r >= 0x80 && unicode.Is(unicode.Sm, r)) {
 			return true
 		}
 		body = body[size:]
