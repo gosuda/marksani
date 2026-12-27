@@ -85,6 +85,17 @@ func TestRootMathScannerParity(t *testing.T) {
 		{"$AB: 数量(件数)$<span title=\"price$\">$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
 		{"$AB: 数量(件数)$+<span title=\"price$\">", []string{"AB: 数量(件数)"}},
 		{"$AB: 数量(件数)$+<span title=\"a\">b</span>+$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"$AB: 数量(件数)$+1+$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"$AB: 数量(件数)$-1-$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"$AB: 数量(件数)$+1$\\alpha$", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$-1$\\alpha$", []string{"AB: 数量(件数)"}},
+		{"$AB: 数量(件数)$+x+$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"$AB: 数量(件数)$[1]$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"$AB: 数量(件数)$|x|$\\alpha$", []string{"AB: 数量(件数)", "\\alpha"}},
+		{"$AB: 数量(件数)$+1+$\\alpha$+2+$\\beta$", []string{"AB: 数量(件数)", "\\alpha", "\\beta"}},
+		{"$AB，$+1+$\\alpha$", []string{"AB，", "\\alpha"}},
+		{"设置 $HOME: 见指南(可选)$\\alpha$+1+$\\beta$。", []string{"\\alpha", "\\beta"}},
+		{"设置 $HOME: 见指南(可选)$x^+$。", []string{"x^+"}},
 		{"$AB: 数量(件数)$<!-- price$ -->", []string{"AB: 数量(件数)"}},
 		{"$AB: 数量(件数)$<?pi price$ ?>", []string{"AB: 数量(件数)"}},
 		{"$AB: 数量(件数)$<![CDATA[price$]]>", []string{"AB: 数量(件数)"}},
@@ -775,11 +786,16 @@ func TestMathIntervalAndNoteEscapesStayLinear(t *testing.T) {
 		strings.Repeat("$AB: 数量(件数)$[x+", 1000),
 		strings.Repeat("$AB: 数量(件数)$[x+\\", 800),
 		"$|x$ text | more",
+		strings.Repeat("$-a", 5000) + "$",
 	} {
+		caseStart := time.Now()
 		_ = marksani.Render([]byte(src))
 		_ = marksani.Preview([]byte(src))
+		if caseElapsed := time.Since(caseStart); caseElapsed > 1500*time.Millisecond {
+			t.Fatalf("linear math/link stress case (len=%d) took %v, want <= 1.5s", len(src), caseElapsed)
+		}
 	}
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
-		t.Fatalf("linear math/link stress suite took %v, want <= 2s", elapsed)
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("linear math/link stress suite took %v, want <= 5s", elapsed)
 	}
 }

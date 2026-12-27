@@ -1174,10 +1174,20 @@ func (s inlineMathScan) startsOpenFrontierFormula(stop int) bool {
 		return false
 	}
 	trimmed, ok := openAlphaCandidate(tail, stop, s.fc)
-	if !ok || !canStartLookaheadFormula(first, trimmed) {
+	if !ok || !s.validFrontierLookahead(stop, first, trimmed) {
 		return false
 	}
 	return !s.hasOpenProseLinkAt(stop, s.seg.Start+len(s.content))
+}
+
+func (s inlineMathScan) validFrontierLookahead(stop int, first rune, trimmed []byte) bool {
+	if !canStartLookaheadFormula(first, trimmed) || !hasAlphaOrCommand(trimmed) {
+		return false
+	}
+	if s.crossedAngleSpan(stop, s.seg.Start+len(s.content)) {
+		return false
+	}
+	return validLookaheadBody(first, trimmed)
 }
 
 func (s inlineMathScan) canOpenFrontierAt(stop int) bool {
@@ -1193,40 +1203,80 @@ func (s inlineMathScan) runeBefore(pos int) rune {
 }
 
 func (s inlineMathScan) startsSeparateClosedFormula(stop int) bool {
-	if s.fc.isInvalidDollar(stop) {
+	if s.fc.isInvalidDollar(stop) || isAlnumRune(s.runeBefore(stop)) {
 		return false
 	}
 	if cached, ok := s.fc.cachedLookaheadMath(stop); ok {
 		return cached
 	}
-	ok := s.computeSeparateClosedFormula(stop)
-	s.fc.setLookaheadMath(stop, ok)
-	return ok
+	return s.resolveLookaheadChain(stop)
 }
 
-func (s inlineMathScan) computeSeparateClosedFormula(stop int) bool {
+func isAlnumRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsNumber(r)
+}
+
+func (s inlineMathScan) resolveLookaheadChain(stop int) bool {
+	var chain []int
+	cur := stop
+	res := false
+	for {
+		if cached, ok := s.fc.cachedLookaheadMath(cur); ok {
+			res = cached
+			break
+		}
+		nextStop, ok := s.nextLookaheadFormulaStop(cur)
+		if !ok {
+			s.fc.setLookaheadMath(cur, false)
+			break
+		}
+		chain = append(chain, cur)
+		cur = nextStop
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		res = !res
+		s.fc.setLookaheadMath(chain[i], res)
+	}
+	return res
+}
+
+func (s inlineMathScan) nextLookaheadFormulaStop(stop int) (int, bool) {
+	if s.fc.isInvalidDollar(stop) {
+		return 0, false
+	}
 	rel := stop - s.seg.Start
 	end := min(len(s.content), s.scanLen)
 	if rel < 0 || rel >= end {
-		return false
+		return 0, false
 	}
-	return s.hasClosedInlineFormulaAt(stop, s.content[rel:end], s.runeBefore(stop))
+	nextStop, ok := s.closedLookaheadStopAt(stop, s.content[rel:end], 0)
+	if !ok || s.startsOpenFrontierFormula(nextStop) {
+		return 0, false
+	}
+	return nextStop, true
 }
 
-func (s inlineMathScan) hasClosedInlineFormulaAt(stop int, tail []byte, before rune) bool {
+func (s inlineMathScan) closedLookaheadStopAt(stop int, tail []byte, before rune) (int, bool) {
 	first, ok := validLookaheadOpen(tail, before)
 	if !ok {
-		return false
+		return falsePos()
 	}
 	closeIdx := s.nextFormulaCloser(stop, tail)
 	if closeIdx < 2 || !validClosedInlineBody(tail, closeIdx, tail[1:closeIdx]) {
-		return false
+		return falsePos()
 	}
 	body := tail[1:closeIdx]
 	if !canStartLookaheadFormula(first, body) || s.crossedLookaheadSpan(stop, stop+closeIdx) {
-		return false
+		return falsePos()
 	}
-	return validLookaheadBody(first, body)
+	if !validLookaheadBody(first, body) {
+		return falsePos()
+	}
+	return stop + closeIdx, true
+}
+
+func falsePos() (int, bool) {
+	return 0, false
 }
 
 func (s inlineMathScan) crossedLookaheadSpan(base, stop int) bool {
@@ -1308,13 +1358,41 @@ func (s inlineMathScan) hasProseTailAt(end int) bool {
 }
 
 func validLookaheadBody(first rune, body []byte) bool {
-	if !hasLetterOrDigit(body) {
+	if !hasLetterOrDigit(body) || endsWithInfixMathOp(body) {
 		return false
 	}
 	if unicode.IsDigit(first) {
 		return hasDigitMathOp(body) && !numericProseBoundary(body)
 	}
 	return !isShellVariable(body) && !hasShellFormulaIntroBridge(body) && !hasUnescapedLookaheadIntro(body)
+}
+
+func endsWithInfixMathOp(body []byte) bool {
+	last := body[len(body)-1]
+	if strings.IndexByte("*/=<>", last) >= 0 {
+		return !oddBackslashesBefore(body, len(body)-1)
+	}
+	if last != '+' && last != '-' {
+		return false
+	}
+	if len(body) >= 2 && (body[len(body)-2] == '^' || body[len(body)-2] == '_') {
+		return false
+	}
+	return !oddBackslashesBefore(body, len(body)-1)
+}
+
+func hasAlphaOrCommand(body []byte) bool {
+	if bytes.IndexByte(body, '\\') >= 0 {
+		return true
+	}
+	for len(body) > 0 {
+		r, size := utf8.DecodeRune(body)
+		if unicode.IsLetter(r) {
+			return true
+		}
+		body = body[size:]
+	}
+	return false
 }
 
 func hasUnescapedLookaheadIntro(body []byte) bool {
